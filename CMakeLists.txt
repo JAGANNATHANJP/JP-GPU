@@ -1,0 +1,83 @@
+cmake_minimum_required(VERSION 3.20)
+project(JP-GPU
+    VERSION 0.1.0
+    DESCRIPTION "Custom HPC GPU Architecture Simulator"
+    LANGUAGES CXX
+)
+
+# ---- C++ Standard ----
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# ---- Compiler warnings ----
+add_compile_options(
+    -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion
+    -Wnon-virtual-dtor -Wold-style-cast -Woverloaded-virtual
+)
+
+# ---- Build type default ----
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE "Debug" CACHE STRING "Build type" FORCE)
+endif()
+
+# ---- Optional sanitizers ----
+option(JPGPU_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(JPGPU_ENABLE_SANITIZERS)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+# ---- Dependencies ----
+# Prefer system nlohmann_json; fall back to bundled single-header in third_party/
+find_package(nlohmann_json 3.0 QUIET)
+if(NOT nlohmann_json_FOUND)
+    message(STATUS "Using bundled nlohmann/json single header from third_party/")
+    add_library(nlohmann_json INTERFACE)
+    add_library(nlohmann_json::nlohmann_json ALIAS nlohmann_json)
+    target_include_directories(nlohmann_json SYSTEM INTERFACE ${CMAKE_SOURCE_DIR}/third_party)
+endif()
+
+# ---- Core architecture library ----
+add_library(jpgpu_core
+    src/architecture/gpu_config.cpp
+    src/architecture/gpu_architecture.cpp
+)
+
+target_include_directories(jpgpu_core
+    PUBLIC
+        ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(jpgpu_core
+    PUBLIC
+        nlohmann_json::nlohmann_json
+)
+
+# ---- Main executable ----
+add_executable(jp-gpu
+    src/main.cpp
+)
+
+target_link_libraries(jp-gpu
+    PRIVATE
+        jpgpu_core
+)
+
+# ---- Testing ----
+enable_testing()
+
+find_package(GTest REQUIRED)
+
+add_executable(test_config
+    tests/test_config.cpp
+)
+
+target_link_libraries(test_config
+    PRIVATE
+        jpgpu_core
+        GTest::gtest
+        GTest::gtest_main
+)
+
+add_test(NAME ConfigTests COMMAND test_config)

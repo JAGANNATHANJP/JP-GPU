@@ -1,0 +1,23 @@
+# Build
+build/
+cmake-build-*/
+*.o
+*.a
+*.so
+*.out
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Results (tracked selectively)
+results/*.csv
+results/*.png
+!results/.gitkeep
+
+# OS
+.DS_Store
+Thumbs.db
