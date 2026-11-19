@@ -64,3 +64,25 @@ This document records architectural and implementation decisions with their rati
 - Eliminates network/package-manager fragility during clean builds while keeping external dependencies minimal.
 - Cross-parameter validation catches inconsistent configurations (such as a 1024-thread block on an SM that can only hold 512 resident threads) before simulation starts.
 
+---
+
+### DD-006: Pipeline Definition & Microarchitectural Timing Clarifications
+
+**Decision**: Formally define the 6-stage pipeline (Fetch, Decode, Schedule/Scoreboard, OperandRead, Execute, Writeback), distinguishing reciprocal issue throughput (1 cycle for pipelined ALU) from execution latency (1 to 200+ cycles depending on functional unit and memory level). Explicitly model DRAM bandwidth under dual independent 128-bit controller interfaces at 1.0 GHz SDR (32 GB/s) and separate single-op FP32 (192 GFLOP/s) from FMA (384 GFLOP/s).
+
+**Rationale**:
+- Prevents confusing structural pipeline depth with instruction execution latency.
+- Ensures cycle-level simulation accurately accounts for scoreboard stalls without stalling independent resident warps.
+- Establishes precise theoretical boundaries for Roofline analysis ($I_{\text{ridge}} = 6\text{ FLOP/B}$ single-op, $12\text{ FLOP/B}$ FMA).
+
+---
+
+### DD-007: Software-Defined Virtual ISA (JP-ISA)
+
+**Decision**: Define JP-ISA as an explicit software-modelled SIMT virtual ISA with structured C++ instruction representations (opcodes, operands, register indices, immediate values) rather than premature binary bit-encoding or direct C++ callback closures.
+
+**Rationale**:
+- Provides first-class control over instruction mix, register dependency tracking, scoreboard reservation, branch divergence masks, and memory access coalescing.
+- Avoids the overhead and complexity of machine code binary decoding in early phases while maintaining authentic GPU microarchitecture semantics.
+
+
