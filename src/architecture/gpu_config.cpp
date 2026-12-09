@@ -58,6 +58,9 @@ GPUConfig GPUConfig::load_from_file(const std::filesystem::path& path) {
     // --- Compute ---
     if (root.contains("compute")) {
         const auto& c = root["compute"];
+        cfg.compute.num_gpcs                 = get_or(c, "num_gpcs",                 cfg.compute.num_gpcs);
+        cfg.compute.tpcs_per_gpc             = get_or(c, "tpcs_per_gpc",             cfg.compute.tpcs_per_gpc);
+        cfg.compute.sms_per_tpc              = get_or(c, "sms_per_tpc",              cfg.compute.sms_per_tpc);
         cfg.compute.num_compute_units        = get_or(c, "num_compute_units",        cfg.compute.num_compute_units);
         cfg.compute.warp_size                = get_or(c, "warp_size",                cfg.compute.warp_size);
         cfg.compute.max_warps_per_sm         = get_or(c, "max_warps_per_sm",         cfg.compute.max_warps_per_sm);
@@ -65,6 +68,7 @@ GPUConfig GPUConfig::load_from_file(const std::filesystem::path& path) {
         cfg.compute.max_threads_per_thread_block = get_or(c, "max_threads_per_thread_block", cfg.compute.max_threads_per_thread_block);
         cfg.compute.warp_schedulers_per_sm   = get_or(c, "warp_schedulers_per_sm",   cfg.compute.warp_schedulers_per_sm);
         cfg.compute.fp32_lanes_per_sm        = get_or(c, "fp32_lanes_per_sm",        cfg.compute.fp32_lanes_per_sm);
+        cfg.compute.fp64_lanes_per_sm        = get_or(c, "fp64_lanes_per_sm",        cfg.compute.fp64_lanes_per_sm);
         cfg.compute.int32_lanes_per_sm       = get_or(c, "int32_lanes_per_sm",       cfg.compute.int32_lanes_per_sm);
         cfg.compute.pipeline_depth           = get_or(c, "pipeline_depth",           cfg.compute.pipeline_depth);
         cfg.compute.instruction_issue_width  = get_or(c, "instruction_issue_width",  cfg.compute.instruction_issue_width);
@@ -122,6 +126,7 @@ GPUConfig GPUConfig::load_from_file(const std::filesystem::path& path) {
         cfg.global_memory.num_memory_controllers       = get_or(gm, "num_memory_controllers",       cfg.global_memory.num_memory_controllers);
         cfg.global_memory.dram_latency_cycles          = get_or(gm, "dram_latency_cycles",          cfg.global_memory.dram_latency_cycles);
         cfg.global_memory.memory_bus_width_bits        = get_or(gm, "memory_bus_width_bits",        cfg.global_memory.memory_bus_width_bits);
+        cfg.global_memory.transfers_per_clock          = get_or(gm, "transfers_per_clock",          cfg.global_memory.transfers_per_clock);
         cfg.global_memory.max_outstanding_requests_per_mc = get_or(gm, "max_outstanding_requests_per_mc", cfg.global_memory.max_outstanding_requests_per_mc);
         cfg.global_memory.transaction_size_bytes        = get_or(gm, "transaction_size_bytes",        cfg.global_memory.transaction_size_bytes);
         cfg.global_memory.coalescing_enabled            = get_or(gm, "coalescing_enabled",            cfg.global_memory.coalescing_enabled);
@@ -176,8 +181,15 @@ void GPUConfig::validate() const {
     auto is_pow2 = [](uint32_t v) { return v > 0 && (v & (v - 1)) == 0; };
 
     // Compute
+    check(compute.num_gpcs >= 1, "num_gpcs must be >= 1");
+    check(compute.tpcs_per_gpc >= 1, "tpcs_per_gpc must be >= 1");
+    check(compute.sms_per_tpc >= 1, "sms_per_tpc must be >= 1");
     check(compute.num_compute_units >= 1 && compute.num_compute_units <= 256,
           "num_compute_units must be in [1, 256], got " + std::to_string(compute.num_compute_units));
+    check(compute.num_gpcs * compute.tpcs_per_gpc * compute.sms_per_tpc == compute.num_compute_units,
+          "hierarchy mismatch: num_gpcs * tpcs_per_gpc * sms_per_tpc (" +
+          std::to_string(compute.num_gpcs * compute.tpcs_per_gpc * compute.sms_per_tpc) +
+          ") != num_compute_units (" + std::to_string(compute.num_compute_units) + ")");
     check(is_pow2(compute.warp_size),
           "warp_size must be a power of 2, got " + std::to_string(compute.warp_size));
     check(compute.max_warps_per_sm >= 1,
@@ -186,6 +198,8 @@ void GPUConfig::validate() const {
           "warp_schedulers_per_sm must be >= 1");
     check(compute.fp32_lanes_per_sm >= 1,
           "fp32_lanes_per_sm must be >= 1");
+    check(compute.fp64_lanes_per_sm >= 1,
+          "fp64_lanes_per_sm must be >= 1");
     check(compute.pipeline_depth >= 1,
           "pipeline_depth must be >= 1");
     check(compute.instruction_issue_width >= 1,
@@ -238,6 +252,8 @@ void GPUConfig::validate() const {
           "dram_latency_cycles must be >= 1");
     check(global_memory.memory_bus_width_bits >= 8 && (global_memory.memory_bus_width_bits % 8) == 0,
           "memory_bus_width_bits must be a positive multiple of 8");
+    check(global_memory.transfers_per_clock >= 1,
+          "transfers_per_clock must be >= 1");
 
     // Clock
     check(clock.core_clock_mhz >= 1,   "core_clock_mhz must be >= 1");
@@ -272,6 +288,9 @@ void GPUConfig::print_summary() const {
     };
 
     std::cout << "--- Compute --------------------------------------------------\n";
+    row("GPCs",                          compute.num_gpcs);
+    row("TPCs per GPC",                  compute.tpcs_per_gpc);
+    row("SMs per TPC",                   compute.sms_per_tpc);
     row("Compute units (SMs)",           compute.num_compute_units);
     row("Warp size",                     compute.warp_size);
     row("Max warps per SM",              compute.max_warps_per_sm);
@@ -279,6 +298,7 @@ void GPUConfig::print_summary() const {
     row("Max threads per thread block",  compute.max_threads_per_thread_block);
     row("Warp schedulers per SM",        compute.warp_schedulers_per_sm);
     row("FP32 lanes per SM",             compute.fp32_lanes_per_sm);
+    row("FP64 lanes per SM",             compute.fp64_lanes_per_sm);
     row("INT32 lanes per SM",            compute.int32_lanes_per_sm);
     row("Pipeline depth",                compute.pipeline_depth);
     row("Issue width",                   compute.instruction_issue_width);
@@ -316,6 +336,7 @@ void GPUConfig::print_summary() const {
     row("Memory controllers",            global_memory.num_memory_controllers);
     row("DRAM latency (cycles)",         global_memory.dram_latency_cycles);
     row("Bus width (bits)",              global_memory.memory_bus_width_bits);
+    row("Transfers per clock",           global_memory.transfers_per_clock);
     row("Max outstanding reqs per MC",   global_memory.max_outstanding_requests_per_mc);
     row("Transaction size (bytes)",      global_memory.transaction_size_bytes);
     row("Coalescing enabled",            global_memory.coalescing_enabled ? "yes" : "no");

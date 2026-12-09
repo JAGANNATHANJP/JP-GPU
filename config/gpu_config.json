@@ -1,18 +1,22 @@
 {
     "architecture": {
-        "name": "JP-GPU",
-        "version": "0.1",
-        "description": "JP-GPU v0.1 — Baseline HPC GPU Architecture"
+        "name": "JP-HPC",
+        "version": "1.0",
+        "description": "JP-HPC v1.0 — Reference HPC GPU Architecture (32 SMs)"
     },
 
     "compute": {
-        "num_compute_units": 4,
+        "num_gpcs": 4,
+        "tpcs_per_gpc": 2,
+        "sms_per_tpc": 4,
+        "num_compute_units": 32,
         "warp_size": 32,
-        "max_warps_per_sm": 16,
+        "max_warps_per_sm": 32,
         "max_thread_blocks_per_sm": 8,
         "max_threads_per_thread_block": 512,
-        "warp_schedulers_per_sm": 2,
-        "fp32_lanes_per_sm": 32,
+        "warp_schedulers_per_sm": 4,
+        "fp32_lanes_per_sm": 64,
+        "fp64_lanes_per_sm": 32,
         "int32_lanes_per_sm": 32,
         "pipeline_depth": 6,
         "instruction_issue_width": 1
@@ -35,9 +39,9 @@
     },
 
     "l1_cache": {
-        "size_kb": 32,
+        "size_kb": 128,
         "line_size_bytes": 128,
-        "associativity": 4,
+        "associativity": 8,
         "hit_latency_cycles": 1,
         "miss_penalty_cycles": 10,
         "replacement_policy": "LRU",
@@ -45,21 +49,22 @@
     },
 
     "l2_cache": {
-        "size_kb": 512,
+        "size_kb": 8192,
         "line_size_bytes": 128,
-        "associativity": 8,
+        "associativity": 16,
         "hit_latency_cycles": 10,
         "miss_penalty_cycles": 100,
         "replacement_policy": "LRU",
         "write_policy": "write_back",
-        "num_partitions": 2
+        "num_partitions": 8
     },
 
     "global_memory": {
         "size_mb": 4096,
-        "num_memory_controllers": 2,
+        "num_memory_controllers": 8,
         "dram_latency_cycles": 200,
-        "memory_bus_width_bits": 128,
+        "memory_bus_width_bits": 256,
+        "transfers_per_clock": 2,
         "max_outstanding_requests_per_mc": 32,
         "transaction_size_bytes": 32,
         "coalescing_enabled": true
@@ -67,7 +72,7 @@
 
     "interconnect": {
         "type": "crossbar",
-        "bandwidth_bytes_per_cycle": 64,
+        "bandwidth_bytes_per_cycle": 512,
         "latency_cycles": 5
     },
 

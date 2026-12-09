@@ -38,18 +38,24 @@ TEST(GPUConfigTest, LoadDefaultConfig) {
 
     GPUConfig cfg = GPUConfig::load_from_file(config_path);
 
-    EXPECT_EQ(cfg.name, "JP-GPU");
-    EXPECT_EQ(cfg.version, "0.1");
-    EXPECT_EQ(cfg.compute.num_compute_units, 4u);
+    EXPECT_EQ(cfg.name, "JP-HPC");
+    EXPECT_EQ(cfg.version, "1.0");
+    EXPECT_EQ(cfg.compute.num_gpcs, 4u);
+    EXPECT_EQ(cfg.compute.tpcs_per_gpc, 2u);
+    EXPECT_EQ(cfg.compute.sms_per_tpc, 4u);
+    EXPECT_EQ(cfg.compute.num_compute_units, 32u);
     EXPECT_EQ(cfg.compute.warp_size, 32u);
-    EXPECT_EQ(cfg.compute.max_warps_per_sm, 16u);
-    EXPECT_EQ(cfg.compute.warp_schedulers_per_sm, 2u);
-    EXPECT_EQ(cfg.compute.fp32_lanes_per_sm, 32u);
+    EXPECT_EQ(cfg.compute.max_warps_per_sm, 32u);
+    EXPECT_EQ(cfg.compute.warp_schedulers_per_sm, 4u);
+    EXPECT_EQ(cfg.compute.fp32_lanes_per_sm, 64u);
+    EXPECT_EQ(cfg.compute.fp64_lanes_per_sm, 32u);
     EXPECT_EQ(cfg.register_file.registers_per_sm, 65536u);
     EXPECT_EQ(cfg.shared_memory.size_kb, 64u);
-    EXPECT_EQ(cfg.l1_cache.size_kb, 32u);
-    EXPECT_EQ(cfg.l2_cache.size_kb, 512u);
-    EXPECT_EQ(cfg.global_memory.num_memory_controllers, 2u);
+    EXPECT_EQ(cfg.l1_cache.size_kb, 128u);
+    EXPECT_EQ(cfg.l2_cache.size_kb, 8192u);
+    EXPECT_EQ(cfg.global_memory.num_memory_controllers, 8u);
+    EXPECT_EQ(cfg.global_memory.transfers_per_clock, 2u);
+    EXPECT_EQ(cfg.interconnect.bandwidth_bytes_per_cycle, 512u);
     EXPECT_EQ(cfg.scheduler.policy, "round_robin");
     EXPECT_EQ(cfg.simulation.mode, "functional");
 }
@@ -103,7 +109,7 @@ TEST(GPUConfigTest, EmptyJsonUsesDefaults) {
     auto path = write_temp_config(j, "empty.json");
 
     GPUConfig cfg = GPUConfig::load_from_file(path);
-    EXPECT_EQ(cfg.compute.num_compute_units, 4u);
+    EXPECT_EQ(cfg.compute.num_compute_units, 32u);
     EXPECT_EQ(cfg.compute.warp_size, 32u);
 }
 
@@ -115,8 +121,8 @@ TEST(GPUArchitectureTest, ConstructionAndIdString) {
     GPUArchitecture gpu(std::move(cfg));
 
     std::string id = gpu.id_string();
-    EXPECT_TRUE(id.find("JP-GPU") != std::string::npos);
-    EXPECT_TRUE(id.find("4 SMs") != std::string::npos);
+    EXPECT_TRUE(id.find("JP-HPC") != std::string::npos);
+    EXPECT_TRUE(id.find("32 SMs") != std::string::npos);
 }
 
 // ===================================================================
@@ -124,6 +130,9 @@ TEST(GPUArchitectureTest, ConstructionAndIdString) {
 // ===================================================================
 TEST(GPUConfigTest, PartialOverride) {
     nlohmann::json j;
+    j["compute"]["num_gpcs"] = 2;
+    j["compute"]["tpcs_per_gpc"] = 2;
+    j["compute"]["sms_per_tpc"] = 2;
     j["compute"]["num_compute_units"] = 8;
     j["l2_cache"]["size_kb"] = 1024;
     auto path = write_temp_config(j, "partial.json");
@@ -132,7 +141,7 @@ TEST(GPUConfigTest, PartialOverride) {
     EXPECT_EQ(cfg.compute.num_compute_units, 8u);     // overridden
     EXPECT_EQ(cfg.compute.warp_size, 32u);             // default
     EXPECT_EQ(cfg.l2_cache.size_kb, 1024u);            // overridden
-    EXPECT_EQ(cfg.l1_cache.size_kb, 32u);              // default
+    EXPECT_EQ(cfg.l1_cache.size_kb, 128u);             // default
 }
 
 // ===================================================================
@@ -159,4 +168,49 @@ TEST(GPUConfigTest, RejectsInvalidCacheGeometry) {
     auto path = write_temp_config(j, "bad_cache_geom.json");
 
     EXPECT_THROW(GPUConfig::load_from_file(path), std::runtime_error);
+}
+
+// ===================================================================
+// Test: Rejects hierarchy product mismatch
+// ===================================================================
+TEST(GPUConfigTest, RejectsHierarchyMismatch) {
+    nlohmann::json j;
+    j["compute"]["num_gpcs"] = 2;
+    j["compute"]["tpcs_per_gpc"] = 2;
+    j["compute"]["sms_per_tpc"] = 2;
+    j["compute"]["num_compute_units"] = 32;
+    auto path = write_temp_config(j, "bad_hierarchy.json");
+
+    EXPECT_THROW(GPUConfig::load_from_file(path), std::runtime_error);
+}
+
+// ===================================================================
+// Test: Rejects zero transfers_per_clock
+// ===================================================================
+TEST(GPUConfigTest, RejectsZeroTransfersPerClock) {
+    nlohmann::json j;
+    j["global_memory"]["transfers_per_clock"] = 0;
+    auto path = write_temp_config(j, "bad_transfers.json");
+
+    EXPECT_THROW(GPUConfig::load_from_file(path), std::runtime_error);
+}
+
+// ===================================================================
+// Test: Load the fast-sim 8-SM preset config file
+// ===================================================================
+TEST(GPUConfigTest, LoadFastSimConfig) {
+    fs::path config_path = "config/gpu_config_fast_sim.json";
+    if (!fs::exists(config_path)) {
+        config_path = "../config/gpu_config_fast_sim.json";
+    }
+    ASSERT_TRUE(fs::exists(config_path))
+        << "Cannot find gpu_config_fast_sim.json at expected paths";
+
+    GPUConfig cfg = GPUConfig::load_from_file(config_path);
+    EXPECT_EQ(cfg.compute.num_gpcs, 2u);
+    EXPECT_EQ(cfg.compute.tpcs_per_gpc, 2u);
+    EXPECT_EQ(cfg.compute.sms_per_tpc, 2u);
+    EXPECT_EQ(cfg.compute.num_compute_units, 8u);
+    EXPECT_EQ(cfg.compute.fp32_lanes_per_sm, 64u);
+    EXPECT_EQ(cfg.compute.fp64_lanes_per_sm, 32u);
 }

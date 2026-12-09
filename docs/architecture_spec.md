@@ -1,101 +1,100 @@
-# JP-GPU Architecture Specification
+# JP-HPC (JP-GPU) Architecture Specification
 
-## Version 0.1 — Baseline HPC GPU Architecture
+## Version 1.0 — Locked Baseline HPC GPU Architecture
+
+> *Supersedes the provisional Phase 1 `v0.1` placeholder (`4` SMs, `32` FP32 lanes, `32 GB/s` SDR).*
 
 ### 1. Overview
 
-JP-GPU is a custom, configurable GPU architecture designed for HPC workload research.
+JP-HPC is a custom, configurable datacenter-class GPU architecture designed for HPC workload research (HPC-first, AI-extendable).
 The architecture is defined entirely through software models — it is not targeting
 semiconductor fabrication, VLSI physical design, or RTL implementation.
 
 ### 2. Architecture Block Diagram
 
-```
+```text
 Host CPU
     │
     ▼
-┌──────────────────────────────────┐
-│     GPU Command Interface        │
-└──────────┬───────────────────────┘
-           │
-           ▼
-┌──────────────────────────────────┐
-│     Global Work Distributor      │
-└──┬───────┬───────┬───────┬───────┘
-   │       │       │       │
-   ▼       ▼       ▼       ▼
-┌──────┐┌──────┐┌──────┐┌──────┐
-│ SM 0 ││ SM 1 ││ SM 2 ││ SM 3 │    ← Compute Units
-│      ││      ││      ││      │
-│ Warp ││ Warp ││ Warp ││ Warp │    ← Warp Schedulers
-│ Sched││ Sched││ Sched││ Sched│
-│      ││      ││      ││      │
-│ Exec ││ Exec ││ Exec ││ Exec │    ← Execution Pipelines
-│ Pipes││ Pipes││ Pipes││ Pipes│
-│      ││      ││      ││      │
-│ RegF ││ RegF ││ RegF ││ RegF │    ← Register Files
-│      ││      ││      ││      │
-│ SMem ││ SMem ││ SMem ││ SMem │    ← Shared Memory
-│  L1  ││  L1  ││  L1  ││  L1  │    ← L1 Cache
-└──┬───┘└──┬───┘└──┬───┘└──┬───┘
-   │       │       │       │
-   ▼       ▼       ▼       ▼
-┌──────────────────────────────────┐
-│       On-chip Interconnect       │   ← Crossbar / NoC
-└──────────┬───────────────────────┘
-           │
-           ▼
-┌──────────────────────────────────┐
-│          Shared L2 Cache         │
-└──────────┬───────┬───────────────┘
-           │       │
-           ▼       ▼
-       ┌──────┐┌──────┐
-       │ MC 0 ││ MC 1 │               ← Memory Controllers
-       └──┬───┘└──┬───┘
-          │       │
-          ▼       ▼
-┌──────────────────────────────────┐
-│        Global Memory (DRAM)      │
-└──────────────────────────────────┘
+┌──────────────────────────────────────────┐
+│          GPU Command Interface           │
+└───────────────────┬──────────────────────┘
+                    │
+                    ▼
+┌──────────────────────────────────────────┐
+│   Global Work Distributor (4 GPCs)       │
+│   4 GPC × 2 TPC/GPC × 4 SM/TPC = 32 SMs  │
+└──────┬────────────┬────────────┬─────────┘
+       │            │            │
+       ▼            ▼            ▼
+┌──────────────────────────────────────────┐
+│ SM 0 .. SM 31 (identical per-SM layout)  │
+│  • 4 Warp Schedulers (1 issue/cycle ea.) │
+│  • 64 FP32 (2×32) | 32 FP64 | 32 INT32   │
+│  • 65,536 × 32-bit Register File (256KB) │
+│  • 64 KB Shared Mem | 128 KB L1 (8-way)  │
+└───────────────────┬──────────────────────┘
+                    │
+                    ▼
+┌──────────────────────────────────────────┐
+│          On-chip Crossbar Interconnect   │  ← 512 B/cycle (768 GB/s @ 1.5 GHz), 5-cycle lat.
+└───────────────────┬──────────────────────┘
+                    │
+                    ▼
+┌──────────────────────────────────────────┐
+│    Shared L2 Cache (8 MiB, 8 Partitions) │  ← 16-way, 128 B lines, 1 MiB/partition
+└──────┬──────┬──────┬──────┬──────┬───────┘
+       │      │      │      │      │
+       ▼      ▼      ▼      ▼      ▼
+    ┌────┐ ┌────┐ ┌────┐       ┌────┐
+    │MC 0│ │MC 1│ │MC 2│  ...  │MC 7│       ← 8 Memory Controllers (256-bit @ 1.0 GHz DDR)
+    └──┬─┘ └──┬─┘ └──┬─┘       └──┬─┘
+       │      │      │            │
+       ▼      ▼      ▼            ▼
+┌──────────────────────────────────────────┐
+│     Global Memory (DRAM — 512 GB/s)      │
+└──────────────────────────────────────────┘
 ```
 
-### 3. Baseline Configuration (v0.1)
+### 3. Locked Configuration (v1.0)
 
-| Parameter                        | Value       |
-|----------------------------------|-------------|
-| Compute units (SMs)              | 4           |
-| Warp size                        | 32 threads  |
-| Warp schedulers per SM           | 2           |
-| Max resident warps per SM        | 16          |
-| FP32 execution lanes per SM      | 32          |
-| INT32 execution lanes per SM     | 32          |
-| Pipeline depth                   | 6 stages    |
-| Registers per SM                 | 65,536 × 32-bit |
-| Shared memory per SM             | 64 KB       |
-| L1 cache per SM                  | 32 KB, 4-way |
-| Shared L2 cache                  | 512 KB, 8-way |
-| Memory controllers               | 2           |
-| DRAM latency                     | 200 cycles  |
-| Core clock                       | 1500 MHz    |
-| Memory clock                     | 1000 MHz    |
+| Parameter                        | Reference (`32` SMs) | Fast-Sim Preset (`8` SMs) |
+|----------------------------------|----------------------|---------------------------|
+| Hierarchy (`GPC × TPC × SM`)     | `4 × 2 × 4` (`32` SMs) | `2 × 2 × 2` (`8` SMs)   |
+| Warp size                        | `32` threads         | `32` threads              |
+| Warp schedulers per SM           | `4` (`1` issue/cycle ea.) | `4` (`1` issue/cycle ea.) |
+| Max resident warps per SM        | `32` (`1,024` threads) | `32` (`1,024` threads)  |
+| FP32 execution lanes per SM      | `64` (`2 × 32`-lane ports, $\text{II}=1$) | `64` |
+| FP64 execution lanes per SM      | `32` (`1 × 32`-lane port, $\text{II}=1$)  | `32` (`1:2` FP64/FP32) |
+| INT32 execution lanes per SM     | `32` (`1 × 32`-lane port, $\text{II}=1$)  | `32` |
+| Pipeline depth                   | `6` stages           | `6` stages                |
+| Registers per SM                 | `65,536 × 32-bit` (`256 KiB`) | `65,536 × 32-bit` |
+| Shared memory per SM             | `64 KB` (`32` banks × `4 B`) | `64 KB`           |
+| L1 cache per SM                  | `128 KB`, `8`-way (`128` sets) | `128 KB`, `8`-way |
+| Shared L2 cache                  | `8,192 KB` (`8 MiB`), `16`-way, `8` parts | `8,192 KB` (`8 MiB`) |
+| Memory controllers               | `8` (`256`-bit DDR)  | `8` (`256`-bit DDR)       |
+| DRAM latency                     | `200` cycles         | `200` cycles              |
+| Core clock                       | `1500 MHz` (`1.5 GHz`) | `1500 MHz` (`1.5 GHz`)  |
+| Memory clock                     | `1000 MHz` (`1.0 GHz`, DDR `2×`) | `1000 MHz` (DDR `2×`) |
+| Crossbar interconnect            | `512 B/cycle` (`768 GB/s`), `5`-cy lat. | `512 B/cycle`, `5`-cy lat. |
 
-All parameters are configurable through `config/gpu_config.json`.
+All parameters are configurable through `config/gpu_config.json` (and `config/gpu_config_fast_sim.json`).
 
 ### 4. Subsystem Specifications
 
 #### 4.1 Compute Unit (SM)
 
 Each SM contains:
-- 2 warp schedulers, each selecting one ready warp per cycle
-- 32 FP32 execution lanes (1 warp-width of FP32 throughput per cycle)
-- 32 INT32 execution lanes
-- A 6-stage execution pipeline
-- A 65,536-entry × 32-bit register file
-- 64 KB shared memory with 32 banks
-- 32 KB L1 cache
+- `4` warp schedulers, each issuing `1` ready warp instruction per cycle (`4` warps/cycle SM issue)
+- `64` FP32 execution lanes (`2 × 32`-lane ports, $\text{II} = 1\text{ cycle/warp}$)
+- `32` FP64 execution lanes (`1 × 32`-lane port, $\text{II} = 1\text{ cycle/warp}$, achieving `1:2` FP64/FP32 throughput)
+- `32` INT32 execution lanes (`1 × 32`-lane port, $\text{II} = 1\text{ cycle/warp}$)
+- A `6`-stage execution pipeline
+- A `65,536`-entry × `32`-bit register file (`256 KiB/SM`, `8 MiB/GPU`; max `64` registers/thread at `100%` occupancy of `32` warps)
+- `64 KB` shared memory with `32` banks (`2 MiB/GPU`)
+- `128 KB` L1 cache (`8`-way, `128 B` lines, `128` sets; `4 MiB/GPU`)
 
-Occupancy is limited by: register pressure, shared memory usage, and max warps.
+Occupancy is limited by: hardware block slots, warp slots (`32`), register pressure, and shared memory usage.
 
 #### 4.2 Thread Execution Model
 
@@ -114,36 +113,36 @@ Supported policies (selectable via configuration):
 
 #### 4.4 Memory Hierarchy
 
-- **Shared Memory**: Per-SM, banked (32 banks × 4B), 1-cycle latency.
-- **L1 Cache**: Per-SM, 32KB, 4-way, 128B lines, LRU, 1-cycle hit.
-- **L2 Cache**: Shared, 512KB, 8-way, 128B lines, LRU, 10-cycle hit.
-- **Global Memory**: DRAM model, 200-cycle latency, 2 memory controllers.
+- **Shared Memory**: Per-SM, `64 KB`, banked (`32` banks × `4 B`), `1`-cycle latency.
+- **L1 Cache**: Per-SM, `128 KB`, `8`-way, `128 B` lines (`128` sets), LRU, `1`-cycle hit.
+- **L2 Cache**: Shared, `8 MiB` (`8,192 KB`), `16`-way, `128 B` lines (`4,096` sets), `8` partitions (`1 MiB/partition`, `256 KB/SM`), LRU, `10`-cycle hit.
+- **Global Memory**: DRAM model, `200`-cycle latency, `8` memory controllers (`256`-bit @ `1.0 GHz` DDR = `512 GB/s`).
 
 #### 4.5 Interconnect
 
 Crossbar interconnect between SMs and L2 partitions.
-- Bandwidth: 64 bytes/cycle
-- Latency: 5 cycles
+- Bandwidth: `512 bytes/cycle` (`768 GB/s` at `1.5 GHz`, `1.5×` DRAM headroom)
+- Latency: `5` cycles
 
 ### 5. Architectural Clarifications & Microarchitectural Invariants
 
 #### 5.1 Memory Bandwidth Calculation
-The baseline peak DRAM bandwidth of **32 GB/s** assumes:
+The `v1.0` peak DRAM bandwidth of **512 GB/s** is derived from:
 $$\text{Peak Bandwidth} = N_{\text{controllers}} \times \left(\frac{\text{Bus Width in bits}}{8}\right) \times f_{\text{mem}} \times \text{transfers\_per\_clock}$$
-With $N_{\text{controllers}} = 2$, $\text{Bus Width} = 128\text{ bits}$ ($16\text{ bytes}$ per controller), $f_{\text{mem}} = 1000\text{ MHz} = 1.0\text{ GHz}$, and Single Data Rate ($\text{transfers\_per\_clock} = 1$):
-$$\text{Peak Bandwidth} = 2 \times 16\text{ B} \times 1.0\text{ GHz} \times 1 = 32.0\text{ GB/s}$$
-If DDR/GDDR signaling ($\text{transfers\_per\_clock} \ge 2$) or HBM wide buses are configured in future phases, this will be modelled via an explicit multiplier.
+With $N_{\text{controllers}} = 8$, $\text{Bus Width} = 256\text{ bits}$ (`32 bytes` per controller), $f_{\text{mem}} = 1000\text{ MHz} = 1.0\text{ GHz}$, and Double Data Rate ($\text{transfers\_per\_clock} = 2$):
+$$\text{Peak Bandwidth} = 8 \times 32\text{ B} \times 1.0\text{ GHz} \times 2 = \mathbf{512.0\text{ GB/s}}$$
 
-#### 5.2 FP32 Throughput vs. FMA FLOP Throughput
-- **Single-Operation Peak Throughput (ADD / MUL):**
-  $$\text{Throughput} = N_{\text{SM}} \times \text{Lanes}_{\text{SM}} \times f_{\text{core}} \times 1\text{ op/lane/cycle}$$
-  $$\text{Throughput} = 4 \times 32 \times 1.5\text{ GHz} \times 1 = 192\text{ GFLOP/s}$$
-- **Fused Multiply-Add Peak Throughput (FMA):**
-  An FMA instruction executes two floating-point operations ($A \times B + C$) per lane in a single instruction issue.
-  $$\text{Throughput}_{\text{FMA}} = 4 \times 32 \times 1.5\text{ GHz} \times 2 = 384\text{ GFLOP/s}$$
-- **Roofline Ridge Point ($I_{\text{ridge}}$):**
-  - Under single-op peak: $I_{\text{ridge}} = \frac{192\text{ GFLOP/s}}{32\text{ GB/s}} = 6.0\text{ FLOP/byte}$.
-  - Under FMA peak: $I_{\text{ridge}} = \frac{384\text{ GFLOP/s}}{32\text{ GB/s}} = 12.0\text{ FLOP/byte}$.
+#### 5.2 FP32 & FP64 Throughput vs. FMA FLOP Throughput (`32` SMs @ `1.5 GHz`)
+- **FP32 Single-Operation Peak (ADD / MUL):**
+  $$\text{Throughput}_{\text{FP32}} = 32 \times 64 \times 1.5\text{ GHz} \times 1 = 3,072\text{ GFLOP/s}\ (\mathbf{3.072\text{ TFLOP/s}})$$
+- **FP32 Fused Multiply-Add Peak (FMA, `2` ops/lane/cycle):**
+  $$\text{Throughput}_{\text{FP32, FMA}} = 32 \times 64 \times 1.5\text{ GHz} \times 2 = 6,144\text{ GFLOP/s}\ (\mathbf{6.144\text{ TFLOP/s}})$$
+- **FP64 Single-Operation Peak & FMA Peak (`1:2` Ratio):**
+  $$\text{Throughput}_{\text{FP64}} = 32 \times 32 \times 1.5\text{ GHz} \times 1 = 1,536\text{ GFLOP/s}\ (\mathbf{1.536\text{ TFLOP/s}})$$
+  $$\text{Throughput}_{\text{FP64, FMA}} = 32 \times 32 \times 1.5\text{ GHz} \times 2 = 3,072\text{ GFLOP/s}\ (\mathbf{3.072\text{ TFLOP/s}})$$
+- **Roofline Ridge Points ($I_{\text{ridge}}$ at `512 GB/s`):**
+  - FP32 FMA ridge point: $I_{\text{ridge, FP32 FMA}} = \dfrac{6,144\text{ GFLOP/s}}{512\text{ GB/s}} = \mathbf{12.0\text{ FLOP/byte}}$.
+  - FP64 FMA ridge point: $I_{\text{ridge, FP64 FMA}} = \dfrac{3,072\text{ GFLOP/s}}{512\text{ GB/s}} = \mathbf{6.0\text{ FLOP/byte}}$.
 
 #### 5.3 The 6-Stage Pipeline Specification
 The baseline pipeline depth of 6 stages is defined as:

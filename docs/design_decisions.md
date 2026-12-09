@@ -85,4 +85,21 @@ This document records architectural and implementation decisions with their rati
 - Provides first-class control over instruction mix, register dependency tracking, scoreboard reservation, branch divergence masks, and memory access coalescing.
 - Avoids the overhead and complexity of machine code binary decoding in early phases while maintaining authentic GPU microarchitecture semantics.
 
+---
+
+### DD-008: JP-HPC v1.0 Architecture Specification (Compute, Memory, Cache & Interconnect)
+
+**Decision**: Lock the `JP-HPC v1.0` reference specification at `4 GPC × 2 TPC/GPC × 4 SM/TPC = 32 SMs` (with an `8`-SM `2 × 2 × 2` fast-sim preset using an identical SM), `4` warp schedulers/SM, `max_warps_per_sm = 32`, `64` FP32 / `32` FP64 / `32` INT32 lanes/SM (`1:2` FP64/FP32, $\text{II} = 1$ cycle/warp), `128 KB` `8`-way L1/SM, `8 MiB` `16`-way `8`-partition shared L2, `8` × `256`-bit @ `1.0 GHz` DDR memory controllers (`512 GB/s`), and a `512 B/cycle` (`768 GB/s` @ `1.5 GHz`) crossbar interconnect.
+
+**Rationale**:
+- **SM Execution Balance:** `64` FP32 (`2 × 32`-lane ports) and `32` FP64 (`1 × 32`-lane port) satisfy the `1:2` FP64/FP32 target without forcing $\text{II} > 1$ on FP64 warps, while `4` schedulers allow concurrent FP32, FP64, and INT32 dispatch.
+- **Roofline Balance:** `512 GB/s` DDR sets the FMA Roofline ridge points at `6.0 FLOP/byte` (FP64) and `12.0 FLOP/byte` (FP32), avoiding severe memory starvation on HPC stencils, reductions, and graph workloads.
+- **Partition & Interconnect Alignment:** `8` memory controllers / `8` L2 partitions map evenly to `32` SMs (`4` SMs per partition), and `512 B/cycle` crossbar (`768 GB/s`) provides `1.5×` DRAM bandwidth headroom.
+- **CPU Simulation Practicality:** Retaining an `8`-SM fast-sim preset (`2 × 2 × 2`) keeps unit tests and debugging fast on CPU-only hosts without altering per-SM microarchitecture.
+
+**Alternatives considered**:
+- `32` FP32 / `16` FP64 SM (`II = 2` on FP64): Simpler per-SM compute, but forces a `2`-cycle dispatch interval on every FP64 warp.
+- `256 GB/s` (`12 FLOP/B` FP64 ridge) or `384 GB/s` (`8 FLOP/B` FP64 ridge): Lower pin/controller count, but leaves memory-bound HPC stencils at `33.3%–50%` of peak FP64 vs. `66.7%` at `512 GB/s`.
+- `64 KB` L1 / `4 MiB` L2: Half the working-set capacity per SM (`128 KB/SM` L2 vs. `256 KB/SM` L2).
+
 

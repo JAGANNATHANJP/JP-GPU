@@ -13,13 +13,17 @@ namespace jpgpu {
 
 /// Compute-unit / SM configuration.
 struct ComputeConfig {
-    uint32_t num_compute_units         = 4;
+    uint32_t num_gpcs                  = 4;
+    uint32_t tpcs_per_gpc              = 2;
+    uint32_t sms_per_tpc               = 4;
+    uint32_t num_compute_units         = 32;
     uint32_t warp_size                 = 32;
-    uint32_t max_warps_per_sm          = 16;
+    uint32_t max_warps_per_sm          = 32;
     uint32_t max_thread_blocks_per_sm  = 8;
     uint32_t max_threads_per_thread_block = 512;
-    uint32_t warp_schedulers_per_sm    = 2;
-    uint32_t fp32_lanes_per_sm         = 32;
+    uint32_t warp_schedulers_per_sm    = 4;
+    uint32_t fp32_lanes_per_sm         = 64;
+    uint32_t fp64_lanes_per_sm         = 32;
     uint32_t int32_lanes_per_sm        = 32;
     uint32_t pipeline_depth            = 6;
     uint32_t instruction_issue_width   = 1;
@@ -45,9 +49,9 @@ struct SharedMemoryConfig {
 
 /// L1-cache configuration.
 struct L1CacheConfig {
-    uint32_t    size_kb                = 32;
+    uint32_t    size_kb                = 128;
     uint32_t    line_size_bytes        = 128;
-    uint32_t    associativity          = 4;
+    uint32_t    associativity          = 8;
     uint32_t    hit_latency_cycles     = 1;
     uint32_t    miss_penalty_cycles    = 10;
     std::string replacement_policy     = "LRU";
@@ -56,22 +60,23 @@ struct L1CacheConfig {
 
 /// L2-cache configuration.
 struct L2CacheConfig {
-    uint32_t    size_kb                = 512;
+    uint32_t    size_kb                = 8192;
     uint32_t    line_size_bytes        = 128;
-    uint32_t    associativity          = 8;
+    uint32_t    associativity          = 16;
     uint32_t    hit_latency_cycles     = 10;
     uint32_t    miss_penalty_cycles    = 100;
     std::string replacement_policy     = "LRU";
     std::string write_policy           = "write_back";
-    uint32_t    num_partitions         = 2;
+    uint32_t    num_partitions         = 8;
 };
 
 /// Global-memory / DRAM configuration.
 struct GlobalMemoryConfig {
     uint32_t size_mb                   = 4096;
-    uint32_t num_memory_controllers    = 2;
+    uint32_t num_memory_controllers    = 8;
     uint32_t dram_latency_cycles       = 200;
-    uint32_t memory_bus_width_bits     = 128;
+    uint32_t memory_bus_width_bits     = 256;
+    uint32_t transfers_per_clock       = 2;
     uint32_t max_outstanding_requests_per_mc = 32;
     uint32_t transaction_size_bytes    = 32;
     bool     coalescing_enabled        = true;
@@ -80,7 +85,7 @@ struct GlobalMemoryConfig {
 /// On-chip interconnect configuration.
 struct InterconnectConfig {
     std::string type                   = "crossbar";
-    uint32_t    bandwidth_bytes_per_cycle = 64;
+    uint32_t    bandwidth_bytes_per_cycle = 512;
     uint32_t    latency_cycles         = 5;
 };
 
@@ -107,8 +112,8 @@ struct SimulationConfig {
 
 /// Top-level GPU configuration — aggregates every subsystem.
 struct GPUConfig {
-    std::string          name          = "JP-GPU";
-    std::string          version       = "0.1";
+    std::string          name          = "JP-HPC";
+    std::string          version       = "1.0";
     std::string          description;
 
     ComputeConfig        compute;
