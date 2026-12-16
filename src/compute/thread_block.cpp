@@ -81,6 +81,26 @@ uint64_t ThreadBlock::total_warp_instructions() const noexcept {
     return total;
 }
 
+bool ThreadBlock::release_barriers_if_ready() noexcept {
+    if (finished()) {
+        return false;
+    }
+    const bool all_at_barrier_or_done = std::all_of(
+        warps_.begin(), warps_.end(),
+        [](const Warp& w) { return w.finished() || w.at_barrier(); });
+    if (!all_at_barrier_or_done) {
+        return false;
+    }
+    bool released = false;
+    for (auto& w : warps_) {
+        if (!w.finished() && w.at_barrier()) {
+            w.release_barrier();
+            released = true;
+        }
+    }
+    return released;
+}
+
 void ThreadBlock::execute_to_completion(const std::vector<Instruction>& program,
                                         const std::vector<uint64_t>& kernel_params,
                                         MemorySpace& global_mem,
@@ -101,15 +121,7 @@ void ThreadBlock::execute_to_completion(const std::vector<Instruction>& program,
         }
 
         // Release BARRIER once every non-finished warp has reached it.
-        const bool all_at_barrier_or_done = std::all_of(
-            warps_.begin(), warps_.end(),
-            [](const Warp& w) { return w.finished() || w.at_barrier(); });
-        if (!finished() && all_at_barrier_or_done) {
-            for (auto& w : warps_) {
-                if (!w.finished()) {
-                    w.release_barrier();
-                }
-            }
+        if (release_barriers_if_ready()) {
             progressed = true;
         }
 

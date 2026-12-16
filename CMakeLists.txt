@@ -45,8 +45,13 @@ add_library(jpgpu_core
     src/compute/instruction.cpp
     src/compute/warp.cpp
     src/compute/thread_block.cpp
+    src/compute/execution_pipeline.cpp
+    src/compute/sm_core.cpp
     src/memory/memory_space.cpp
+    src/scheduler/scoreboard.cpp
+    src/scheduler/warp_scheduler.cpp
     src/simulator/functional_simulator.cpp
+    src/simulator/cycle_simulator.cpp
 )
 
 target_include_directories(jpgpu_core
@@ -130,3 +135,34 @@ target_link_libraries(test_vector_add
 )
 
 add_test(NAME VectorAddTests COMMAND test_vector_add)
+
+add_executable(test_scheduler
+    tests/test_scheduler.cpp
+)
+
+target_link_libraries(test_scheduler
+    PRIVATE
+        jpgpu_core
+        GTest::gtest
+        GTest::gtest_main
+)
+
+add_test(NAME SchedulerTests COMMAND test_scheduler)
+
+add_executable(test_cycle_simulator
+    tests/test_cycle_simulator.cpp
+)
+
+target_include_directories(test_cycle_simulator
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}
+)
+
+target_link_libraries(test_cycle_simulator
+    PRIVATE
+        jpgpu_core
+        GTest::gtest
+        GTest::gtest_main
+)
+
+add_test(NAME CycleSimulatorTests COMMAND test_cycle_simulator)

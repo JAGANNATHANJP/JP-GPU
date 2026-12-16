@@ -32,6 +32,10 @@ struct FunctionalStats {
     std::vector<uint64_t> blocks_per_sm;
 };
 
+/// Validate kernel launch dimensions, SM resource limits, and JP-ISA instructions.
+/// Throws std::runtime_error on the first violation.
+void validate_kernel_launch(const GPUConfig& config, const KernelLaunch& kernel);
+
 /// Level 1 functional GPU simulator: validates launch constraints and executes
 /// every thread block to completion for output-correctness verification.
 class FunctionalSimulator {
@@ -43,9 +47,7 @@ public:
                                       uint64_t max_steps_per_block = 1000000) const;
 
 private:
-    void validate_launch(const KernelLaunch& kernel) const;
-
-    const GPUConfig& config_;
+    GPUConfig config_;
 };
 
 } // namespace jpgpu

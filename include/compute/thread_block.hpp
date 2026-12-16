@@ -26,6 +26,14 @@ public:
     [[nodiscard]] bool finished() const noexcept;
     [[nodiscard]] uint64_t total_warp_instructions() const noexcept;
 
+    [[nodiscard]] std::vector<Warp>& warps() noexcept { return warps_; }
+    [[nodiscard]] const std::vector<Warp>& warps() const noexcept { return warps_; }
+    [[nodiscard]] MemorySpace& shared_mem() noexcept { return shared_mem_; }
+
+    /// Release all waiting warps if every non-finished warp in the block has reached BARRIER.
+    /// Returns true if a barrier release occurred.
+    bool release_barriers_if_ready() noexcept;
+
     /// Functionally run all warps in this block to completion, enforcing BARRIER sync.
     void execute_to_completion(const std::vector<Instruction>& program,
                                const std::vector<uint64_t>& kernel_params,

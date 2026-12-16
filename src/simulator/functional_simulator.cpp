@@ -10,12 +10,7 @@
 
 namespace jpgpu {
 
-FunctionalSimulator::FunctionalSimulator(const GPUArchitecture& arch)
-    : config_(arch.config())
-{
-}
-
-void FunctionalSimulator::validate_launch(const KernelLaunch& kernel) const {
+void validate_kernel_launch(const GPUConfig& config, const KernelLaunch& kernel) {
     const uint32_t total_blocks = kernel.grid_dim.x * kernel.grid_dim.y * kernel.grid_dim.z;
     if (total_blocks == 0) {
         throw std::runtime_error("KernelLaunch grid_dim must contain at least 1 block");
@@ -25,39 +20,39 @@ void FunctionalSimulator::validate_launch(const KernelLaunch& kernel) const {
     if (threads_per_block == 0) {
         throw std::runtime_error("KernelLaunch block_dim must contain at least 1 thread");
     }
-    if (threads_per_block > config_.compute.max_threads_per_thread_block) {
+    if (threads_per_block > config.compute.max_threads_per_thread_block) {
         throw std::runtime_error(
             "KernelLaunch threads_per_block (" + std::to_string(threads_per_block) +
             ") exceeds max_threads_per_thread_block (" +
-            std::to_string(config_.compute.max_threads_per_thread_block) + ")");
+            std::to_string(config.compute.max_threads_per_thread_block) + ")");
     }
 
     if (kernel.regs_per_thread < 2u ||
-        kernel.regs_per_thread > config_.register_file.max_registers_per_thread) {
+        kernel.regs_per_thread > config.register_file.max_registers_per_thread) {
         throw std::runtime_error(
             "KernelLaunch regs_per_thread (" + std::to_string(kernel.regs_per_thread) +
-            ") outside [2, " + std::to_string(config_.register_file.max_registers_per_thread) + "]");
+            ") outside [2, " + std::to_string(config.register_file.max_registers_per_thread) + "]");
     }
 
     const uint32_t warps_per_block =
-        (threads_per_block + config_.compute.warp_size - 1u) / config_.compute.warp_size;
-    if (warps_per_block > config_.compute.max_warps_per_sm) {
+        (threads_per_block + config.compute.warp_size - 1u) / config.compute.warp_size;
+    if (warps_per_block > config.compute.max_warps_per_sm) {
         throw std::runtime_error(
             "KernelLaunch warps_per_block (" + std::to_string(warps_per_block) +
             ") exceeds max_warps_per_sm (" +
-            std::to_string(config_.compute.max_warps_per_sm) + ")");
+            std::to_string(config.compute.max_warps_per_sm) + ")");
     }
 
     const uint64_t regs_per_block =
-        static_cast<uint64_t>(warps_per_block) * config_.compute.warp_size * kernel.regs_per_thread;
-    if (regs_per_block > config_.register_file.registers_per_sm) {
+        static_cast<uint64_t>(warps_per_block) * config.compute.warp_size * kernel.regs_per_thread;
+    if (regs_per_block > config.register_file.registers_per_sm) {
         throw std::runtime_error(
             "KernelLaunch registers per block (" + std::to_string(regs_per_block) +
             ") exceeds registers_per_sm (" +
-            std::to_string(config_.register_file.registers_per_sm) + ")");
+            std::to_string(config.register_file.registers_per_sm) + ")");
     }
 
-    const uint64_t max_shared_bytes = static_cast<uint64_t>(config_.shared_memory.size_kb) * 1024ULL;
+    const uint64_t max_shared_bytes = static_cast<uint64_t>(config.shared_memory.size_kb) * 1024ULL;
     if (kernel.shared_mem_bytes > max_shared_bytes) {
         throw std::runtime_error(
             "KernelLaunch shared_mem_bytes (" + std::to_string(kernel.shared_mem_bytes) +
@@ -84,10 +79,15 @@ void FunctionalSimulator::validate_launch(const KernelLaunch& kernel) const {
     }
 }
 
+FunctionalSimulator::FunctionalSimulator(const GPUArchitecture& arch)
+    : config_(arch.config())
+{
+}
+
 FunctionalStats FunctionalSimulator::run(const KernelLaunch& kernel,
                                          MemorySpace& global_mem,
                                          uint64_t max_steps_per_block) const {
-    validate_launch(kernel);
+    validate_kernel_launch(config_, kernel);
 
     FunctionalStats stats;
     stats.blocks_per_sm.assign(config_.compute.num_compute_units, 0);

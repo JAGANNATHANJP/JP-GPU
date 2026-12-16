@@ -1,0 +1,147 @@
+/// @file cycle_simulator.cpp
+/// @brief Implementation of Level 2 cycle-level GPU performance simulator.
+
+#include "simulator/cycle_simulator.hpp"
+#include "compute/sm_core.hpp"
+#include "compute/thread_block.hpp"
+
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace jpgpu {
+
+CycleSimulator::CycleSimulator(const GPUArchitecture& arch,
+                               std::optional<PipelineLatencies> latencies_override)
+    : config_(arch.config())
+    , latencies_override_(latencies_override)
+{
+}
+
+CycleStats CycleSimulator::run(const KernelLaunch& kernel,
+                               MemorySpace& global_mem,
+                               std::optional<uint64_t> max_cycles_override) const {
+    validate_kernel_launch(config_, kernel);
+
+    const uint64_t max_cycles = max_cycles_override.value_or(config_.simulation.max_cycles);
+    const uint32_t num_sms = config_.compute.num_compute_units;
+    const uint32_t threads_per_block = kernel.block_dim.x * kernel.block_dim.y * kernel.block_dim.z;
+    const uint32_t warps_per_block =
+        (threads_per_block + config_.compute.warp_size - 1u) / config_.compute.warp_size;
+    const uint32_t regs_per_block =
+        warps_per_block * config_.compute.warp_size * kernel.regs_per_thread;
+    const uint32_t shared_kb = std::max<uint32_t>(1u, (kernel.shared_mem_bytes + 1023u) / 1024u);
+
+    std::vector<SMCore> sms;
+    sms.reserve(num_sms);
+    for (uint32_t sm_id = 0; sm_id < num_sms; ++sm_id) {
+        sms.emplace_back(sm_id, config_, latencies_override_);
+    }
+
+    // Precompute linear block coordinates for round-robin SM work distribution.
+    std::vector<Dim3> pending_coords;
+    const uint32_t total_blocks = kernel.grid_dim.x * kernel.grid_dim.y * kernel.grid_dim.z;
+    pending_coords.reserve(total_blocks);
+    for (uint32_t bz = 0; bz < kernel.grid_dim.z; ++bz) {
+        for (uint32_t by = 0; by < kernel.grid_dim.y; ++by) {
+            for (uint32_t bx = 0; bx < kernel.grid_dim.x; ++bx) {
+                pending_coords.push_back(Dim3{bx, by, bz});
+            }
+        }
+    }
+
+    uint32_t next_block = 0;
+    uint32_t rr_sm = 0;
+    uint64_t cycle = 0;
+
+    while (next_block < total_blocks ||
+           std::any_of(sms.begin(), sms.end(), [](const SMCore& sm) { return !sm.idle(); })) {
+        if (cycle >= max_cycles) {
+            throw std::runtime_error(
+                "CycleSimulator exceeded max_cycles (" + std::to_string(max_cycles) + ")");
+        }
+
+        // 1. Global Work Distributor: assign pending blocks round-robin across ready SMs.
+        uint32_t idle_check_passes = 0;
+        while (next_block < total_blocks && idle_check_passes < num_sms) {
+            const uint32_t sm_idx = rr_sm;
+            rr_sm = (rr_sm + 1u) % num_sms;
+            if (sms[sm_idx].can_accept_block(warps_per_block, regs_per_block, kernel.shared_mem_bytes)) {
+                ThreadBlock block(next_block,
+                                  pending_coords[next_block],
+                                  kernel.block_dim,
+                                  kernel.grid_dim,
+                                  config_.compute.warp_size,
+                                  kernel.regs_per_thread,
+                                  shared_kb);
+                sms[sm_idx].assign_block(std::move(block), kernel.regs_per_thread, kernel.shared_mem_bytes);
+                ++next_block;
+                idle_check_passes = 0;
+            } else {
+                ++idle_check_passes;
+            }
+        }
+
+        // 2. Advance every active SM by one cycle.
+        for (auto& sm : sms) {
+            if (!sm.idle()) {
+                sm.step_cycle(cycle, kernel.program, kernel.params, global_mem);
+            }
+        }
+
+        ++cycle;
+    }
+
+    uint64_t max_inflight = 0;
+    CycleStats out;
+    out.blocks_per_sm.resize(num_sms, 0);
+    uint64_t sum_active_warp_cycles = 0;
+
+    for (uint32_t i = 0; i < num_sms; ++i) {
+        const SMStats& s = sms[i].stats();
+        const SMExecutionPipelines& p = sms[i].pipelines();
+
+        out.blocks_per_sm[i] = s.blocks_executed;
+        out.total_blocks += s.blocks_executed;
+        out.total_warps += s.warps_executed;
+        out.total_warp_instructions += s.warp_instructions_issued;
+        out.fp32_ops += s.fp32_ops;
+        out.fp64_ops += s.fp64_ops;
+        out.int32_ops += s.int32_ops;
+        out.stall_data_dependency += s.stall_data_dependency;
+        out.stall_pipe_structural += s.stall_pipe_structural;
+        out.stall_barrier += s.stall_barrier;
+        out.pipe_accepted_int32 += p.pool(ExecPipeline::INT32).accepted_count();
+        out.pipe_accepted_fp32 += p.pool(ExecPipeline::FP32).accepted_count();
+        out.pipe_accepted_fp64 += p.pool(ExecPipeline::FP64).accepted_count();
+        out.pipe_accepted_mem += p.pool(ExecPipeline::MEM).accepted_count();
+        out.pipe_accepted_control += p.pool(ExecPipeline::CONTROL).accepted_count();
+
+        sum_active_warp_cycles += s.active_warp_cycles;
+        max_inflight = std::max(max_inflight, s.max_inflight_cycle);
+    }
+
+    out.total_cycles = std::max(cycle, max_inflight);
+    if (out.total_cycles > max_cycles) {
+        throw std::runtime_error(
+            "CycleSimulator completion drain exceeded max_cycles (" + std::to_string(max_cycles) + ")");
+    }
+
+    if (out.total_cycles > 0) {
+        const double cycles_d = static_cast<double>(out.total_cycles);
+        const double clk_mhz = static_cast<double>(config_.clock.core_clock_mhz);
+        out.simulated_time_us = cycles_d / clk_mhz;
+        out.ipc = static_cast<double>(out.total_warp_instructions) / cycles_d;
+        out.simulated_fp32_gflops = static_cast<double>(out.fp32_ops) * clk_mhz / (cycles_d * 1000.0);
+        out.simulated_fp64_gflops = static_cast<double>(out.fp64_ops) * clk_mhz / (cycles_d * 1000.0);
+        out.avg_active_warps_per_sm =
+            static_cast<double>(sum_active_warp_cycles) / (cycles_d * static_cast<double>(num_sms));
+        out.achieved_occupancy_pct =
+            (out.avg_active_warps_per_sm / static_cast<double>(config_.compute.max_warps_per_sm)) * 100.0;
+    }
+
+    return out;
+}
+
+} // namespace jpgpu

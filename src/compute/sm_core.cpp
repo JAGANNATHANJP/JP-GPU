@@ -1,0 +1,284 @@
+/// @file sm_core.cpp
+/// @brief Implementation of cycle-level SM execution, sub-core scheduling, and occupancy.
+
+#include "compute/sm_core.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <stdexcept>
+
+namespace jpgpu {
+
+namespace {
+
+uint32_t ops_per_lane(Opcode op) noexcept {
+    switch (op) {
+        case Opcode::FFMA:
+        case Opcode::DFMA:
+            return 2u;
+        default:
+            return 1u;
+    }
+}
+
+bool counts_as_int32_compute(Opcode op) noexcept {
+    switch (op) {
+        case Opcode::IADD:
+        case Opcode::ISUB:
+        case Opcode::IMUL:
+        case Opcode::IMAD:
+        case Opcode::IADD_IMM:
+        case Opcode::SET_LT_I32:
+        case Opcode::SET_GE_I32:
+        case Opcode::SET_EQ_I32:
+        case Opcode::ADDR_ADD_U32:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool counts_as_fp32_compute(Opcode op) noexcept {
+    switch (op) {
+        case Opcode::FADD:
+        case Opcode::FSUB:
+        case Opcode::FMUL:
+        case Opcode::FFMA:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool counts_as_fp64_compute(Opcode op) noexcept {
+    switch (op) {
+        case Opcode::DADD:
+        case Opcode::DSUB:
+        case Opcode::DMUL:
+        case Opcode::DFMA:
+            return true;
+        default:
+            return false;
+    }
+}
+
+} // namespace
+
+SMCore::SMCore(uint32_t sm_id,
+               const GPUConfig& config,
+               std::optional<PipelineLatencies> latencies_override)
+    : sm_id_(sm_id)
+    , config_(config)
+    , scoreboard_(config.compute.max_warps_per_sm,
+                  config.register_file.max_registers_per_thread,
+                  config.scheduler.scoreboard_enabled)
+    , pipelines_(config, latencies_override)
+    , slots_(config.compute.max_warps_per_sm)
+{
+    const SchedulePolicy policy = parse_schedule_policy(config.scheduler.policy);
+    const uint32_t num_sched = std::max(1u, config.compute.warp_schedulers_per_sm);
+    schedulers_.reserve(num_sched);
+
+    for (uint32_t s = 0; s < num_sched; ++s) {
+        std::vector<uint32_t> owned;
+        for (uint32_t slot = s; slot < config.compute.max_warps_per_sm; slot += num_sched) {
+            owned.push_back(slot);
+        }
+        schedulers_.emplace_back(policy, std::move(owned));
+    }
+}
+
+bool SMCore::can_accept_block(uint32_t warps_needed,
+                              uint32_t regs_needed,
+                              uint32_t shared_mem_bytes) const noexcept {
+    if (blocks_.size() + 1u > config_.compute.max_thread_blocks_per_sm) {
+        return false;
+    }
+    if (used_warps_ + warps_needed > config_.compute.max_warps_per_sm) {
+        return false;
+    }
+    if (used_registers_ + regs_needed > config_.register_file.registers_per_sm) {
+        return false;
+    }
+    const uint64_t max_shared = static_cast<uint64_t>(config_.shared_memory.size_kb) * 1024ULL;
+    if (static_cast<uint64_t>(used_shared_bytes_) + shared_mem_bytes > max_shared) {
+        return false;
+    }
+    return true;
+}
+
+void SMCore::assign_block(ThreadBlock block, uint32_t regs_per_thread, uint32_t shared_mem_bytes) {
+    const uint32_t warps_needed = static_cast<uint32_t>(block.num_warps());
+    const uint32_t regs_needed = warps_needed * config_.compute.warp_size * regs_per_thread;
+
+    if (!can_accept_block(warps_needed, regs_needed, shared_mem_bytes)) {
+        throw std::runtime_error("SMCore::assign_block called without available SM capacity");
+    }
+
+    ResidentBlock rb{std::move(block), regs_needed, shared_mem_bytes, {}};
+    rb.slot_ids.reserve(warps_needed);
+    blocks_.push_back(std::move(rb));
+    auto block_it = std::prev(blocks_.end());
+
+    size_t warp_idx = 0;
+    for (uint32_t slot = 0; slot < slots_.size() && warp_idx < warps_needed; ++slot) {
+        if (!slots_[slot].occupied) {
+            slots_[slot].occupied = true;
+            slots_[slot].block_it = block_it;
+            slots_[slot].warp_index_in_block = warp_idx;
+            slots_[slot].long_latency_until = 0;
+            scoreboard_.clear_warp(slot);
+            block_it->slot_ids.push_back(slot);
+            ++warp_idx;
+        }
+    }
+
+    used_warps_ += warps_needed;
+    used_registers_ += regs_needed;
+    used_shared_bytes_ += shared_mem_bytes;
+    stats_.blocks_executed += 1;
+    stats_.warps_executed += warps_needed;
+}
+
+void SMCore::retire_finished_blocks() {
+    for (auto it = blocks_.begin(); it != blocks_.end();) {
+        if (it->block.finished()) {
+            for (uint32_t slot : it->slot_ids) {
+                slots_[slot].occupied = false;
+                slots_[slot].long_latency_until = 0;
+                scoreboard_.clear_warp(slot);
+            }
+            used_warps_ -= static_cast<uint32_t>(it->block.num_warps());
+            used_registers_ -= it->regs_used;
+            used_shared_bytes_ -= it->shared_used;
+            it = blocks_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void SMCore::step_cycle(uint64_t cycle,
+                        const std::vector<Instruction>& program,
+                        const std::vector<uint64_t>& kernel_params,
+                        MemorySpace& global_mem) {
+    if (blocks_.empty()) {
+        return;
+    }
+
+    ++stats_.active_cycles;
+
+    // 1. Release block-level BARRIERs if all non-finished warps in a block have arrived.
+    for (auto& rb : blocks_) {
+        (void)rb.block.release_barriers_if_ready();
+    }
+
+    // 2. Snapshot candidate readiness across all SM warp slots.
+    const uint32_t num_slots = config_.compute.max_warps_per_sm;
+    std::vector<WarpCandidate> candidates(num_slots);
+    uint64_t active_warps_this_cycle = 0;
+
+    for (uint32_t slot = 0; slot < num_slots; ++slot) {
+        candidates[slot].warp_id = slot;
+        if (!slots_[slot].occupied) {
+            candidates[slot].finished = true;
+            continue;
+        }
+
+        Warp& w = slots_[slot].block_it->block.warps()[slots_[slot].warp_index_in_block];
+        if (w.finished()) {
+            candidates[slot].finished = true;
+            continue;
+        }
+
+        ++active_warps_this_cycle;
+        if (w.at_barrier()) {
+            candidates[slot].at_barrier = true;
+            continue;
+        }
+
+        const uint32_t pc = w.current_pc();
+        if (pc >= program.size()) {
+            throw std::runtime_error("SMCore: warp PC out of program bounds");
+        }
+        const Instruction& inst = program[pc];
+        const bool ready = scoreboard_.is_ready(slot, inst, cycle);
+        candidates[slot].data_ready = ready;
+        candidates[slot].long_latency_stalled =
+            (!ready && slots_[slot].long_latency_until > cycle);
+    }
+    stats_.active_warp_cycles += active_warps_this_cycle;
+
+    // 3. Step sub-core schedulers with rotating arbitration order across shared SM pipelines.
+    const uint32_t num_sched = static_cast<uint32_t>(schedulers_.size());
+    const uint32_t issue_width = std::max(1u, config_.compute.instruction_issue_width);
+
+    for (uint32_t offset = 0; offset < num_sched; ++offset) {
+        const uint32_t s = static_cast<uint32_t>((cycle + offset) % num_sched);
+
+        for (uint32_t iw = 0; iw < issue_width; ++iw) {
+            const auto picked = schedulers_[s].select_next(candidates);
+            if (!picked.has_value()) {
+                // Attribute stall reason if this scheduler owns active non-finished warps.
+                bool has_dep = false;
+                bool has_bar = false;
+                for (uint32_t owned_slot : schedulers_[s].owned_warps()) {
+                    if (candidates[owned_slot].finished) {
+                        continue;
+                    }
+                    if (candidates[owned_slot].at_barrier) {
+                        has_bar = true;
+                    } else if (!candidates[owned_slot].data_ready) {
+                        has_dep = true;
+                    }
+                }
+                if (has_dep) {
+                    ++stats_.stall_data_dependency;
+                } else if (has_bar) {
+                    ++stats_.stall_barrier;
+                }
+                break;
+            }
+
+            const uint32_t slot = *picked;
+            auto& slot_ref = slots_[slot];
+            Warp& w = slot_ref.block_it->block.warps()[slot_ref.warp_index_in_block];
+            const Instruction& inst = program[w.current_pc()];
+
+            if (!pipelines_.try_accept(inst.pipeline(), cycle)) {
+                ++stats_.stall_pipe_structural;
+                break;
+            }
+
+            const uint32_t latency = pipelines_.latency_for(inst);
+            const uint64_t ready_cycle = cycle + latency;
+            stats_.max_inflight_cycle = std::max(stats_.max_inflight_cycle, ready_cycle);
+
+            const uint32_t active_lanes = static_cast<uint32_t>(std::popcount(w.active_mask()));
+            if (counts_as_fp32_compute(inst.opcode)) {
+                stats_.fp32_ops += static_cast<uint64_t>(active_lanes) * ops_per_lane(inst.opcode);
+            } else if (counts_as_fp64_compute(inst.opcode)) {
+                stats_.fp64_ops += static_cast<uint64_t>(active_lanes) * ops_per_lane(inst.opcode);
+            } else if (counts_as_int32_compute(inst.opcode)) {
+                stats_.int32_ops += static_cast<uint64_t>(active_lanes) * ops_per_lane(inst.opcode);
+            }
+
+            scoreboard_.reserve(slot, inst, ready_cycle);
+            if (pipelines_.is_long_latency(inst)) {
+                slot_ref.long_latency_until = ready_cycle;
+            }
+
+            w.execute_step(program, kernel_params, global_mem, slot_ref.block_it->block.shared_mem());
+            schedulers_[s].notify_issued(slot);
+            ++stats_.warp_instructions_issued;
+
+            // Prevent the same warp from dual-issuing dependent/second instructions in one cycle.
+            candidates[slot].finished = true;
+        }
+    }
+
+    // 4. Retire any blocks whose warps have all reached EXIT.
+    retire_finished_blocks();
+}
+
+} // namespace jpgpu
