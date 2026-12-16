@@ -42,6 +42,11 @@ endif()
 add_library(jpgpu_core
     src/architecture/gpu_config.cpp
     src/architecture/gpu_architecture.cpp
+    src/compute/instruction.cpp
+    src/compute/warp.cpp
+    src/compute/thread_block.cpp
+    src/memory/memory_space.cpp
+    src/simulator/functional_simulator.cpp
 )
 
 target_include_directories(jpgpu_core
@@ -81,3 +86,47 @@ target_link_libraries(test_config
 )
 
 add_test(NAME ConfigTests COMMAND test_config)
+
+add_executable(test_instruction
+    tests/test_instruction.cpp
+)
+
+target_link_libraries(test_instruction
+    PRIVATE
+        jpgpu_core
+        GTest::gtest
+        GTest::gtest_main
+)
+
+add_test(NAME InstructionTests COMMAND test_instruction)
+
+add_executable(test_execution_state
+    tests/test_execution_state.cpp
+)
+
+target_link_libraries(test_execution_state
+    PRIVATE
+        jpgpu_core
+        GTest::gtest
+        GTest::gtest_main
+)
+
+add_test(NAME ExecutionStateTests COMMAND test_execution_state)
+
+add_executable(test_vector_add
+    tests/test_vector_add.cpp
+)
+
+target_include_directories(test_vector_add
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}
+)
+
+target_link_libraries(test_vector_add
+    PRIVATE
+        jpgpu_core
+        GTest::gtest
+        GTest::gtest_main
+)
+
+add_test(NAME VectorAddTests COMMAND test_vector_add)
