@@ -42,6 +42,28 @@ struct CycleStats {
     uint64_t pipe_accepted_mem        = 0;
     uint64_t pipe_accepted_control    = 0;
 
+    // Detailed memory timing metrics (populated when latencies_override is not set)
+    uint64_t global_mem_transactions      = 0;
+    uint64_t global_mem_useful_bytes      = 0;
+    uint64_t global_mem_transferred_bytes = 0;
+    double   coalescing_efficiency_pct    = 0.0;
+
+    uint64_t l1_hits                      = 0;
+    uint64_t l1_misses                    = 0;
+    double   l1_hit_rate_pct              = 0.0;
+
+    uint64_t l2_hits                      = 0;
+    uint64_t l2_misses                    = 0;
+    double   l2_hit_rate_pct              = 0.0;
+
+    uint64_t dram_requests                = 0;
+    uint64_t dram_bytes_transferred       = 0;
+    double   effective_dram_bw_gbps       = 0.0;
+
+    uint64_t shared_mem_accesses          = 0;
+    uint64_t shared_mem_bank_conflicts    = 0;
+    uint64_t shared_mem_conflict_cycles   = 0;
+
     std::vector<uint64_t> blocks_per_sm;
 };
 

@@ -5,7 +5,9 @@
 #include "architecture/gpu_config.hpp"
 #include "compute/execution_pipeline.hpp"
 #include "compute/thread_block.hpp"
+#include "memory/cache.hpp"
 #include "memory/memory_space.hpp"
+#include "memory/memory_subsystem.hpp"
 #include "scheduler/scoreboard.hpp"
 #include "scheduler/warp_scheduler.hpp"
 
@@ -56,13 +58,17 @@ public:
     void assign_block(ThreadBlock block, uint32_t regs_per_thread, uint32_t shared_mem_bytes);
 
     /// Advance this SM by one clock cycle.
+    /// If `mem_subsystem` is non-null, global/shared ops use detailed coalescing,
+    /// bank-conflict, L1/L2 cache, crossbar, and DDR queuing latencies.
     void step_cycle(uint64_t cycle,
                     const std::vector<Instruction>& program,
                     const std::vector<uint64_t>& kernel_params,
-                    MemorySpace& global_mem);
+                    MemorySpace& global_mem,
+                    MemorySubsystem* mem_subsystem = nullptr);
 
     [[nodiscard]] const SMStats& stats() const noexcept { return stats_; }
     [[nodiscard]] const SMExecutionPipelines& pipelines() const noexcept { return pipelines_; }
+    [[nodiscard]] const SetAssociativeCache& l1_cache() const noexcept { return l1_cache_; }
 
 private:
     struct ResidentBlock {
@@ -86,6 +92,7 @@ private:
     Scoreboard scoreboard_;
     std::vector<WarpScheduler> schedulers_;
     SMExecutionPipelines pipelines_;
+    SetAssociativeCache l1_cache_;
 
     std::list<ResidentBlock> blocks_;
     std::vector<WarpSlotRef> slots_;

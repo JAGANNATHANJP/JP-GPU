@@ -4,6 +4,7 @@
 #include "simulator/cycle_simulator.hpp"
 #include "compute/sm_core.hpp"
 #include "compute/thread_block.hpp"
+#include "memory/memory_subsystem.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -38,6 +39,14 @@ CycleStats CycleSimulator::run(const KernelLaunch& kernel,
     for (uint32_t sm_id = 0; sm_id < num_sms; ++sm_id) {
         sms.emplace_back(sm_id, config_, latencies_override_);
     }
+
+    // Use the detailed memory hierarchy (coalescing, bank conflicts, L1/L2, crossbar, DDR)
+    // unless caller explicitly passed flat PipelineLatencies overrides.
+    std::optional<MemorySubsystem> mem_subsystem;
+    if (!latencies_override_.has_value()) {
+        mem_subsystem.emplace(config_);
+    }
+    MemorySubsystem* mem_ptr = mem_subsystem.has_value() ? &(*mem_subsystem) : nullptr;
 
     // Precompute linear block coordinates for round-robin SM work distribution.
     std::vector<Dim3> pending_coords;
@@ -86,7 +95,7 @@ CycleStats CycleSimulator::run(const KernelLaunch& kernel,
         // 2. Advance every active SM by one cycle.
         for (auto& sm : sms) {
             if (!sm.idle()) {
-                sm.step_cycle(cycle, kernel.program, kernel.params, global_mem);
+                sm.step_cycle(cycle, kernel.program, kernel.params, global_mem, mem_ptr);
             }
         }
 
@@ -139,6 +148,41 @@ CycleStats CycleSimulator::run(const KernelLaunch& kernel,
             static_cast<double>(sum_active_warp_cycles) / (cycles_d * static_cast<double>(num_sms));
         out.achieved_occupancy_pct =
             (out.avg_active_warps_per_sm / static_cast<double>(config_.compute.max_warps_per_sm)) * 100.0;
+    }
+
+    if (mem_subsystem.has_value()) {
+        const MemorySubsystemStats& ms = mem_subsystem->stats();
+        out.global_mem_transactions = ms.global_transactions;
+        out.global_mem_useful_bytes = ms.global_useful_bytes;
+        out.global_mem_transferred_bytes = ms.global_transferred_bytes;
+        if (ms.global_transferred_bytes > 0) {
+            out.coalescing_efficiency_pct =
+                (static_cast<double>(ms.global_useful_bytes) /
+                 static_cast<double>(ms.global_transferred_bytes)) * 100.0;
+        }
+        out.l1_hits = ms.l1_hits;
+        out.l1_misses = ms.l1_misses;
+        if (ms.l1_hits + ms.l1_misses > 0) {
+            out.l1_hit_rate_pct =
+                (static_cast<double>(ms.l1_hits) /
+                 static_cast<double>(ms.l1_hits + ms.l1_misses)) * 100.0;
+        }
+        out.l2_hits = ms.l2_hits;
+        out.l2_misses = ms.l2_misses;
+        if (ms.l2_hits + ms.l2_misses > 0) {
+            out.l2_hit_rate_pct =
+                (static_cast<double>(ms.l2_hits) /
+                 static_cast<double>(ms.l2_hits + ms.l2_misses)) * 100.0;
+        }
+        out.dram_requests = ms.dram_requests;
+        out.dram_bytes_transferred = ms.dram_bytes_transferred;
+        if (out.simulated_time_us > 0.0) {
+            out.effective_dram_bw_gbps =
+                static_cast<double>(ms.dram_bytes_transferred) / (out.simulated_time_us * 1000.0);
+        }
+        out.shared_mem_accesses = ms.shared_accesses;
+        out.shared_mem_bank_conflicts = ms.shared_bank_conflicts;
+        out.shared_mem_conflict_cycles = ms.shared_conflict_cycles;
     }
 
     return out;

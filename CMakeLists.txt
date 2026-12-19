@@ -48,6 +48,9 @@ add_library(jpgpu_core
     src/compute/execution_pipeline.cpp
     src/compute/sm_core.cpp
     src/memory/memory_space.cpp
+    src/memory/memory_analysis.cpp
+    src/memory/cache.cpp
+    src/memory/memory_subsystem.cpp
     src/scheduler/scoreboard.cpp
     src/scheduler/warp_scheduler.cpp
     src/simulator/functional_simulator.cpp
@@ -166,3 +169,21 @@ target_link_libraries(test_cycle_simulator
 )
 
 add_test(NAME CycleSimulatorTests COMMAND test_cycle_simulator)
+
+add_executable(test_memory_timing
+    tests/test_memory_timing.cpp
+)
+
+target_include_directories(test_memory_timing
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}
+)
+
+target_link_libraries(test_memory_timing
+    PRIVATE
+        jpgpu_core
+        GTest::gtest
+        GTest::gtest_main
+)
+
+add_test(NAME MemoryTimingTests COMMAND test_memory_timing)

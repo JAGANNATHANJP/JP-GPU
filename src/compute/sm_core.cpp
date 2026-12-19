@@ -62,6 +62,46 @@ bool counts_as_fp64_compute(Opcode op) noexcept {
     }
 }
 
+bool is_global_mem_op(Opcode op, uint32_t& elem_bytes, bool& is_write) noexcept {
+    switch (op) {
+        case Opcode::LD_GLOBAL_I32:
+        case Opcode::LD_GLOBAL_F32:
+            elem_bytes = 4u;
+            is_write = false;
+            return true;
+        case Opcode::LD_GLOBAL_F64:
+            elem_bytes = 8u;
+            is_write = false;
+            return true;
+        case Opcode::ST_GLOBAL_I32:
+        case Opcode::ST_GLOBAL_F32:
+            elem_bytes = 4u;
+            is_write = true;
+            return true;
+        case Opcode::ST_GLOBAL_F64:
+            elem_bytes = 8u;
+            is_write = true;
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool is_shared_mem_op(Opcode op, uint32_t& elem_bytes) noexcept {
+    switch (op) {
+        case Opcode::LD_SHARED_F32:
+        case Opcode::ST_SHARED_F32:
+            elem_bytes = 4u;
+            return true;
+        case Opcode::LD_SHARED_F64:
+        case Opcode::ST_SHARED_F64:
+            elem_bytes = 8u;
+            return true;
+        default:
+            return false;
+    }
+}
+
 } // namespace
 
 SMCore::SMCore(uint32_t sm_id,
@@ -73,6 +113,10 @@ SMCore::SMCore(uint32_t sm_id,
                   config.register_file.max_registers_per_thread,
                   config.scheduler.scoreboard_enabled)
     , pipelines_(config, latencies_override)
+    , l1_cache_(config.l1_cache.size_kb,
+                config.l1_cache.line_size_bytes,
+                config.l1_cache.associativity,
+                config.l1_cache.write_policy)
     , slots_(config.compute.max_warps_per_sm)
 {
     const SchedulePolicy policy = parse_schedule_policy(config.scheduler.policy);
@@ -161,7 +205,8 @@ void SMCore::retire_finished_blocks() {
 void SMCore::step_cycle(uint64_t cycle,
                         const std::vector<Instruction>& program,
                         const std::vector<uint64_t>& kernel_params,
-                        MemorySpace& global_mem) {
+                        MemorySpace& global_mem,
+                        MemorySubsystem* mem_subsystem) {
     if (blocks_.empty()) {
         return;
     }
@@ -250,11 +295,45 @@ void SMCore::step_cycle(uint64_t cycle,
                 break;
             }
 
-            const uint32_t latency = pipelines_.latency_for(inst);
+            const uint64_t mask = w.active_mask();
+            const uint32_t active_lanes = static_cast<uint32_t>(std::popcount(mask));
+
+            // Compute instruction latency BEFORE execute_step mutates address registers.
+            uint32_t latency = pipelines_.latency_for(inst);
+            if (mem_subsystem != nullptr) {
+                uint32_t elem_bytes = 0;
+                bool is_write = false;
+                if (is_global_mem_op(inst.opcode, elem_bytes, is_write)) {
+                    std::vector<uint64_t> addrs;
+                    addrs.reserve(active_lanes);
+                    for (uint32_t lane = 0; lane < w.warp_size(); ++lane) {
+                        if ((mask & (1ULL << lane)) != 0) {
+                            const uint64_t addr = static_cast<uint64_t>(
+                                static_cast<int64_t>(w.read_u64(lane, inst.src1)) + inst.imm_i32);
+                            addrs.push_back(addr);
+                        }
+                    }
+                    latency = mem_subsystem->access_global_warp(
+                        l1_cache_, addrs, elem_bytes, is_write, cycle);
+                } else if (is_shared_mem_op(inst.opcode, elem_bytes)) {
+                    std::vector<uint64_t> addrs;
+                    addrs.reserve(active_lanes);
+                    for (uint32_t lane = 0; lane < w.warp_size(); ++lane) {
+                        if ((mask & (1ULL << lane)) != 0) {
+                            const int64_t off =
+                                static_cast<int64_t>(w.read_u32(lane, inst.src1)) + inst.imm_i32;
+                            if (off >= 0) {
+                                addrs.push_back(static_cast<uint64_t>(off));
+                            }
+                        }
+                    }
+                    latency = mem_subsystem->access_shared_warp(addrs, elem_bytes);
+                }
+            }
+
             const uint64_t ready_cycle = cycle + latency;
             stats_.max_inflight_cycle = std::max(stats_.max_inflight_cycle, ready_cycle);
 
-            const uint32_t active_lanes = static_cast<uint32_t>(std::popcount(w.active_mask()));
             if (counts_as_fp32_compute(inst.opcode)) {
                 stats_.fp32_ops += static_cast<uint64_t>(active_lanes) * ops_per_lane(inst.opcode);
             } else if (counts_as_fp64_compute(inst.opcode)) {
@@ -264,7 +343,8 @@ void SMCore::step_cycle(uint64_t cycle,
             }
 
             scoreboard_.reserve(slot, inst, ready_cycle);
-            if (pipelines_.is_long_latency(inst)) {
+            if (pipelines_.is_long_latency(inst) &&
+                latency > config_.l1_cache.hit_latency_cycles + 5u) {
                 slot_ref.long_latency_until = ready_cycle;
             }
 
