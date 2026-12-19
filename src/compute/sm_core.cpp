@@ -28,6 +28,8 @@ bool counts_as_int32_compute(Opcode op) noexcept {
         case Opcode::IMUL:
         case Opcode::IMAD:
         case Opcode::IADD_IMM:
+        case Opcode::ISHL_IMM:
+        case Opcode::ISHR_IMM:
         case Opcode::SET_LT_I32:
         case Opcode::SET_GE_I32:
         case Opcode::SET_EQ_I32:

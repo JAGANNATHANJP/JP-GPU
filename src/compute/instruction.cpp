@@ -165,6 +165,8 @@ ExecPipeline pipeline_of(Opcode op) noexcept {
         case Opcode::IMUL:
         case Opcode::IMAD:
         case Opcode::IADD_IMM:
+        case Opcode::ISHL_IMM:
+        case Opcode::ISHR_IMM:
         case Opcode::SET_LT_I32:
         case Opcode::SET_GE_I32:
         case Opcode::SET_EQ_I32:
@@ -188,6 +190,8 @@ const char* opcode_name(Opcode op) noexcept {
         case Opcode::IMUL:          return "IMUL";
         case Opcode::IMAD:          return "IMAD";
         case Opcode::IADD_IMM:      return "IADD_IMM";
+        case Opcode::ISHL_IMM:      return "ISHL_IMM";
+        case Opcode::ISHR_IMM:      return "ISHR_IMM";
         case Opcode::SET_LT_I32:    return "SET_LT_I32";
         case Opcode::SET_GE_I32:    return "SET_GE_I32";
         case Opcode::SET_EQ_I32:    return "SET_EQ_I32";
@@ -256,6 +260,8 @@ void Instruction::validate(uint32_t max_registers_per_thread) const {
 
     switch (opcode) {
         case Opcode::IADD_IMM:
+        case Opcode::ISHL_IMM:
+        case Opcode::ISHR_IMM:
         case Opcode::LD_GLOBAL_I32:
         case Opcode::LD_GLOBAL_F32:
         case Opcode::LD_GLOBAL_F64:
@@ -405,6 +411,15 @@ Instruction Instruction::make_iadd_imm(uint16_t dst_reg, uint16_t s1, int32_t im
     inst.dst = dst_reg;
     inst.src1 = s1;
     inst.imm_i32 = imm;
+    return inst;
+}
+
+Instruction Instruction::make_shift_imm(Opcode op, uint16_t dst_reg, uint16_t s1, uint32_t shift_bits) {
+    Instruction inst;
+    inst.opcode = op;
+    inst.dst = dst_reg;
+    inst.src1 = s1;
+    inst.imm_u32 = shift_bits;
     return inst;
 }
 

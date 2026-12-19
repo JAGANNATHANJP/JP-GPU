@@ -22,7 +22,10 @@ CoalescedResult coalesce_transactions(const std::vector<uint64_t>& active_addrs,
         return result;
     }
 
-    result.useful_bytes = static_cast<uint64_t>(active_addrs.size()) * elem_bytes;
+    // Count unique requested bytes so broadcast reads (multiple threads reading the
+    // exact same address) do not inflate bus efficiency above 100%.
+    std::unordered_set<uint64_t> unique_addrs(active_addrs.begin(), active_addrs.end());
+    result.useful_bytes = static_cast<uint64_t>(unique_addrs.size()) * elem_bytes;
 
     if (!coalescing_enabled) {
         result.transaction_addrs.reserve(active_addrs.size());

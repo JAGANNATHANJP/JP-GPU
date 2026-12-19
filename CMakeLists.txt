@@ -187,3 +187,35 @@ target_link_libraries(test_memory_timing
 )
 
 add_test(NAME MemoryTimingTests COMMAND test_memory_timing)
+
+add_executable(test_workloads
+    tests/test_workloads.cpp
+)
+
+target_include_directories(test_workloads
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}
+)
+
+target_link_libraries(test_workloads
+    PRIVATE
+        jpgpu_core
+        GTest::gtest
+        GTest::gtest_main
+)
+
+add_test(NAME WorkloadTests COMMAND test_workloads)
+
+add_executable(jp-gpu-bench
+    benchmarks/bench_runner.cpp
+)
+
+target_include_directories(jp-gpu-bench
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}
+)
+
+target_link_libraries(jp-gpu-bench
+    PRIVATE
+        jpgpu_core
+)

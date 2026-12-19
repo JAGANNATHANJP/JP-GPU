@@ -60,6 +60,8 @@ enum class Opcode : uint16_t {
     IMUL,            // R[dst] = R[src1] * R[src2] (int32)
     IMAD,            // R[dst] = R[src1] * R[src2] + R[src3] (int32)
     IADD_IMM,        // R[dst] = R[src1] + imm_i32
+    ISHL_IMM,        // R[dst] = R[src1] << imm_u32
+    ISHR_IMM,        // R[dst] = R[src1] >> imm_u32
     SET_LT_I32,      // R[dst] = (int32(R[src1]) <  int32(R[src2])) ? 1 : 0
     SET_GE_I32,      // R[dst] = (int32(R[src1]) >= int32(R[src2])) ? 1 : 0
     SET_EQ_I32,      // R[dst] = (int32(R[src1]) == int32(R[src2])) ? 1 : 0
@@ -153,6 +155,7 @@ struct Instruction {
     [[nodiscard]] static Instruction make_alu3(Opcode op, uint16_t dst_reg, uint16_t s1, uint16_t s2);
     [[nodiscard]] static Instruction make_alu4(Opcode op, uint16_t dst_reg, uint16_t s1, uint16_t s2, uint16_t s3);
     [[nodiscard]] static Instruction make_iadd_imm(uint16_t dst_reg, uint16_t s1, int32_t imm);
+    [[nodiscard]] static Instruction make_shift_imm(Opcode op, uint16_t dst_reg, uint16_t s1, uint32_t shift_bits);
     [[nodiscard]] static Instruction make_addr_add_u32(uint16_t dst_pair, uint16_t base_pair,
                                                        uint16_t idx_reg, uint32_t scale_bytes);
 

@@ -277,6 +277,16 @@ void Warp::execute_step(const std::vector<Instruction>& program,
                 write_i32(lane, inst.dst, read_i32(lane, inst.src1) + inst.imm_i32);
                 break;
 
+            case Opcode::ISHL_IMM:
+                write_u32(lane, inst.dst,
+                          inst.imm_u32 >= 32u ? 0u : (read_u32(lane, inst.src1) << inst.imm_u32));
+                break;
+
+            case Opcode::ISHR_IMM:
+                write_u32(lane, inst.dst,
+                          inst.imm_u32 >= 32u ? 0u : (read_u32(lane, inst.src1) >> inst.imm_u32));
+                break;
+
             case Opcode::SET_LT_I32:
                 write_u32(lane, inst.dst,
                           read_i32(lane, inst.src1) < read_i32(lane, inst.src2) ? 1u : 0u);
