@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace jpgpu {
@@ -317,6 +318,38 @@ uint32_t MemorySubsystem::access_global_warp(SetAssociativeCache& l1_cache,
     const GlobalAccessResult res = try_access_global_warp(
         l1_cache, sm_id, active_addrs, elem_bytes, is_write, issue_cycle, hint);
     return res.accepted ? res.latency_cycles : 1u;
+}
+
+GlobalAccessResult MemorySubsystem::try_access_atomic_warp(
+    SetAssociativeCache& l1_cache,
+    uint32_t sm_id,
+    const std::vector<uint64_t>& active_addrs,
+    uint64_t issue_cycle) {
+    if (active_addrs.empty()) {
+        return GlobalAccessResult{true, 1u, false};
+    }
+
+    // Bypass L1 allocation (CG semantics) and charge intra-warp same-address RMW serialization.
+    const GlobalAccessResult gres = try_access_global_warp(
+        l1_cache, sm_id, active_addrs, 4u, /*is_write=*/true, issue_cycle, CacheHint::CG);
+    if (!gres.accepted) {
+        return gres;
+    }
+
+    std::unordered_map<uint64_t, uint32_t> addr_counts;
+    addr_counts.reserve(active_addrs.size());
+    uint32_t max_contend = 1;
+    for (uint64_t a : active_addrs) {
+        const uint32_t c = ++addr_counts[a];
+        if (c > max_contend) {
+            max_contend = c;
+        }
+    }
+
+    const uint32_t extra = (max_contend > 1u) ? (max_contend - 1u) : 0u;
+    stats_.atomic_ops += active_addrs.size();
+    stats_.atomic_contention_cycles += extra;
+    return GlobalAccessResult{true, gres.latency_cycles + extra, false};
 }
 
 uint32_t MemorySubsystem::access_shared_warp(const std::vector<uint64_t>& active_addrs,

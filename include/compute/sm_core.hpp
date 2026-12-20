@@ -34,6 +34,8 @@ struct SMStats {
     uint64_t stall_pipe_structural   = 0;
     uint64_t stall_barrier           = 0;
     uint64_t stall_not_selected      = 0;  // eligible warp-cycles deferred behind another picked warp
+    uint64_t reg_bank_conflicts      = 0;
+    uint64_t reg_bank_conflict_cycles = 0;
     uint64_t active_warp_cycles      = 0;
     uint64_t active_cycles           = 0;
     uint64_t max_inflight_cycle      = 0;

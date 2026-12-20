@@ -89,6 +89,18 @@ bool is_global_mem_op(Opcode op, uint32_t& elem_bytes, bool& is_write) noexcept 
     }
 }
 
+bool is_atomic_op(Opcode op) noexcept {
+    switch (op) {
+        case Opcode::ATOM_ADD_U32:
+        case Opcode::ATOM_ADD_F32:
+        case Opcode::ATOM_MIN_U32:
+        case Opcode::ATOM_CAS_U32:
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool is_shared_mem_op(Opcode op, uint32_t& elem_bytes) noexcept {
     switch (op) {
         case Opcode::LD_SHARED_F32:
@@ -381,6 +393,26 @@ void SMCore::step_cycle(uint64_t cycle,
                             ? (sh_lat - config_.shared_memory.access_latency_cycles)
                             : 0u;
                     latency = gres.latency_cycles + sh_extra;
+                } else if (is_atomic_op(inst.opcode)) {
+                    std::vector<uint64_t> addrs;
+                    addrs.reserve(active_lanes);
+                    for (uint32_t lane = 0; lane < w.warp_size(); ++lane) {
+                        if ((mask & (1ULL << lane)) != 0) {
+                            const uint64_t addr = static_cast<uint64_t>(
+                                static_cast<int64_t>(w.read_u64(lane, inst.src1)) + inst.imm_i32);
+                            addrs.push_back(addr);
+                        }
+                    }
+                    const GlobalAccessResult ares = mem_subsystem->try_access_atomic_warp(
+                        l1_cache_, sm_id_, addrs, cycle);
+                    if (!ares.accepted) {
+                        ++stats_.stall_mshr_full;
+                        break;
+                    }
+                    latency = ares.latency_cycles;
+                } else if (inst.opcode == Opcode::SHFL_DOWN_F32 ||
+                           inst.opcode == Opcode::SHFL_XOR_F32) {
+                    latency = config_.shared_memory.access_latency_cycles + 3u;
                 } else if (inst.opcode == Opcode::CP_ASYNC_COMMIT ||
                            inst.opcode == Opcode::CP_ASYNC_WAIT) {
                     latency = 1u;
@@ -398,9 +430,37 @@ void SMCore::step_cycle(uint64_t cycle,
                     }
                     latency = mem_subsystem->access_shared_warp(addrs, elem_bytes);
                 }
+            } else if (inst.opcode == Opcode::SHFL_DOWN_F32 ||
+                       inst.opcode == Opcode::SHFL_XOR_F32) {
+                latency = 4u;
             } else if (inst.opcode == Opcode::CP_ASYNC_COMMIT ||
                        inst.opcode == Opcode::CP_ASYNC_WAIT) {
                 latency = 1u;
+            }
+
+            // Register-file operand collector: charge bank conflicts across distinct source regs.
+            if (config_.register_file.bank_conflicts_enabled) {
+                const uint32_t nbanks = std::max(1u, config_.register_file.num_banks);
+                std::vector<uint16_t> srcs = inst.read_registers();
+                std::sort(srcs.begin(), srcs.end());
+                srcs.erase(std::unique(srcs.begin(), srcs.end()), srcs.end());
+                if (srcs.size() > 1) {
+                    std::vector<uint32_t> counts(nbanks, 0u);
+                    uint32_t max_c = 0u;
+                    for (uint16_t r : srcs) {
+                        const uint32_t c = ++counts[r % nbanks];
+                        if (c > max_c) {
+                            max_c = c;
+                        }
+                    }
+                    if (max_c > 1u) {
+                        const uint32_t extra =
+                            (max_c - 1u) * config_.register_file.bank_access_latency_cycles;
+                        latency += extra;
+                        ++stats_.reg_bank_conflicts;
+                        stats_.reg_bank_conflict_cycles += extra;
+                    }
+                }
             }
 
             (void)pipelines_.try_accept(inst.pipeline(), cycle);

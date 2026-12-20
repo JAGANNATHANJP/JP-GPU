@@ -6,6 +6,7 @@
 #include "simulator/cycle_simulator.hpp"
 #include "workloads/matrix_multiply/matrix_multiply.hpp"
 #include "workloads/reduction/reduction.hpp"
+#include "workloads/graph_analytics/graph_workloads.hpp"
 #include "workloads/stencil/stencil.hpp"
 #include "workloads/vector_add/vector_add.hpp"
 
@@ -119,6 +120,12 @@ int main(int argc, char* argv[]) {
                                 block * sizeof(float), workloads::build_reduction_f32_program(),
                                 {d_in, d_out, N}};
             rows.push_back(run_bench("reduction_f32", "FP32", base_cfg, "greedy", launch, mem));
+
+            KernelLaunch shfl_launch{"reduction_shfl_f32", Dim3{grid, 1, 1}, Dim3{block, 1, 1}, 32,
+                                     (block / 32u) * sizeof(float),
+                                     workloads::build_reduction_shfl_f32_program(),
+                                     {d_in, d_out, N}};
+            rows.push_back(run_bench("reduction_shfl_f32", "FP32", base_cfg, "greedy", shfl_launch, mem));
         }
 
         // 4. GEMM Naive vs Tiled Padded FP32 (N=32, TILE=16)
@@ -211,6 +218,69 @@ int main(int argc, char* argv[]) {
             rows.push_back(run_bench("stencil1d_f64", "FP64", base_cfg, "greedy", launch, mem64));
         }
 
+        // 6. Synthetic CSR Graph Analytics (V=256, avg degree 8 + hub contention)
+        {
+            constexpr uint32_t V = 256;
+            std::vector<uint32_t> row_ptr(V + 1, 0);
+            std::vector<uint32_t> col_idx;
+            std::vector<uint32_t> weights;
+            for (uint32_t u = 0; u < V; ++u) {
+                row_ptr[u] = static_cast<uint32_t>(col_idx.size());
+                // 4 local edges + 2 strided irregular edges + 2 hub edges (to vertices 0..3)
+                for (uint32_t k = 1; k <= 4; ++k) {
+                    col_idx.push_back((u + k) % V);
+                    weights.push_back(k);
+                }
+                col_idx.push_back((u * 37u + 13u) % V);
+                weights.push_back(3);
+                col_idx.push_back((u * 73u + 29u) % V);
+                weights.push_back(5);
+                col_idx.push_back(u % 4u);
+                weights.push_back(2);
+                col_idx.push_back((u + 1u) % 4u);
+                weights.push_back(4);
+            }
+            row_ptr[V] = static_cast<uint32_t>(col_idx.size());
+
+            MemorySpace mem(4 * 1024 * 1024);
+            const uint64_t d_rp = mem.allocate(row_ptr.size() * 4);
+            const uint64_t d_ci = mem.allocate(col_idx.size() * 4);
+            const uint64_t d_w = mem.allocate(weights.size() * 4);
+            const uint64_t d_out = mem.allocate(V * 4);
+            const uint64_t d_next = mem.allocate(V * 4);
+            const uint64_t d_dist = mem.allocate(V * 4);
+            const uint64_t d_chg = mem.allocate(4);
+            mem.copy_to_device(d_rp, row_ptr.data(), row_ptr.size() * 4);
+            mem.copy_to_device(d_ci, col_idx.data(), col_idx.size() * 4);
+            mem.copy_to_device(d_w, weights.data(), weights.size() * 4);
+
+            std::vector<float> contrib(V, 0.125f), zeros_f(V, 0.0f);
+            mem.copy_to_device(d_out, contrib.data(), V * 4);
+            mem.copy_to_device(d_next, zeros_f.data(), V * 4);
+            KernelLaunch pr{"pagerank_csr", Dim3{V / 64u, 1, 1}, Dim3{64, 1, 1}, 24, 0,
+                            workloads::build_pagerank_push_csr_program(),
+                            {d_rp, d_ci, d_out, d_next, V}};
+            rows.push_back(run_bench("pagerank_csr", "FP32", base_cfg, "greedy", pr, mem));
+
+            std::vector<uint32_t> dist_bfs(V, workloads::kGraphInf);
+            for (uint32_t i = 0; i < 32; ++i) dist_bfs[i] = 0; // seed frontier for active work
+            mem.copy_to_device(d_dist, dist_bfs.data(), V * 4);
+            const uint32_t zero = 0;
+            mem.copy_to_device(d_chg, &zero, 4);
+            KernelLaunch bfs{"bfs_csr", Dim3{V / 64u, 1, 1}, Dim3{64, 1, 1}, 28, 0,
+                             workloads::build_bfs_level_csr_program(),
+                             {d_rp, d_ci, d_dist, d_chg, V, 0u}};
+            rows.push_back(run_bench("bfs_csr", "INT32", base_cfg, "greedy", bfs, mem));
+
+            std::vector<uint32_t> dist_sssp(V, 100);
+            mem.copy_to_device(d_dist, dist_sssp.data(), V * 4);
+            mem.copy_to_device(d_chg, &zero, 4);
+            KernelLaunch sssp{"sssp_csr", Dim3{V / 64u, 1, 1}, Dim3{64, 1, 1}, 32, 0,
+                              workloads::build_sssp_relax_csr_program(),
+                              {d_rp, d_ci, d_w, d_dist, d_chg, V}};
+            rows.push_back(run_bench("sssp_csr", "INT32", base_cfg, "greedy", sssp, mem));
+        }
+
         // Write CSV + print stdout table
         std::ofstream ofs(out_csv);
         ofs << "workload,precision,policy,total_cycles,sim_time_us,ipc,total_flops,gflops,"
@@ -218,7 +288,8 @@ int main(int argc, char* argv[]) {
                "coalescing_eff_pct,stall_dep,stall_struct,stall_barrier,"
                "shared_bank_conflicts,shared_conflict_cycles,host_runtime_ms,"
                "stall_long_sb,stall_short_sb,stall_mshr_full,stall_not_selected,"
-               "l1_mshr_merges,l2_wb_hits,l2_wb_misses,dram_row_hit_pct,dram_rw_turnarounds\n";
+               "l1_mshr_merges,l2_wb_hits,l2_wb_misses,dram_row_hit_pct,dram_rw_turnarounds,"
+               "reg_bank_conflicts,reg_bank_conflict_cycles,atomic_ops,atomic_contention_cycles\n";
 
         std::cout << std::left << std::setw(22) << "Workload"
                   << std::setw(13) << "Policy"
@@ -234,6 +305,8 @@ int main(int argc, char* argv[]) {
                   << std::setw(8) << "LongSB"
                   << std::setw(8) << "MSHR"
                   << std::setw(8) << "RowHit%"
+                  << std::setw(7) << "RegBC"
+                  << std::setw(8) << "AtomOps"
                   << std::setw(10) << "Host(ms)" << "\n";
         std::cout << std::string(112, '-') << "\n";
 
@@ -261,7 +334,9 @@ int main(int argc, char* argv[]) {
                 << r.stats.stall_mshr_full << "," << r.stats.stall_not_selected << ","
                 << r.stats.l1_mshr_merges << "," << r.stats.l2_wb_hits << ","
                 << r.stats.l2_wb_misses << "," << r.stats.dram_row_hit_rate_pct << ","
-                << r.stats.dram_rw_turnarounds << "\n";
+                << r.stats.dram_rw_turnarounds << ","
+                << r.stats.reg_bank_conflicts << "," << r.stats.reg_bank_conflict_cycles << ","
+                << r.stats.atomic_ops << "," << r.stats.atomic_contention_cycles << "\n";
 
             std::cout << std::left << std::setw(22) << r.workload
                       << std::setw(13) << r.policy
@@ -277,6 +352,8 @@ int main(int argc, char* argv[]) {
                       << std::setw(8) << r.stats.stall_long_scoreboard
                       << std::setw(8) << r.stats.stall_mshr_full
                       << std::setw(8) << std::setprecision(1) << r.stats.dram_row_hit_rate_pct
+                      << std::setw(7) << r.stats.reg_bank_conflict_cycles
+                      << std::setw(8) << r.stats.atomic_ops
                       << std::setw(10) << std::setprecision(1) << r.host_ms << "\n";
         }
 

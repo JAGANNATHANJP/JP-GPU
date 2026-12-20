@@ -224,6 +224,24 @@ target_link_libraries(test_stage1_memory
 
 add_test(NAME Stage1MemoryTests COMMAND test_stage1_memory)
 
+add_executable(test_stage2_sm_graph
+    tests/test_stage2_sm_graph.cpp
+)
+
+target_include_directories(test_stage2_sm_graph
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}
+)
+
+target_link_libraries(test_stage2_sm_graph
+    PRIVATE
+        jpgpu_core
+        GTest::gtest
+        GTest::gtest_main
+)
+
+add_test(NAME Stage2Tests COMMAND test_stage2_sm_graph)
+
 add_executable(jp-gpu-bench
     benchmarks/bench_runner.cpp
 )

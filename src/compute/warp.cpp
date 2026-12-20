@@ -215,6 +215,35 @@ void Warp::execute_step(const std::vector<Instruction>& program,
         return;
     }
 
+    // Warp-level register shuffle: snapshot src1 across all lanes before writing dst.
+    if (inst.opcode == Opcode::SHFL_DOWN_F32 || inst.opcode == Opcode::SHFL_XOR_F32) {
+        std::vector<float> snap(warp_size_, 0.0f);
+        for (uint32_t lane = 0; lane < warp_size_; ++lane) {
+            snap[lane] = read_f32(lane, inst.src1);
+        }
+        for (uint32_t lane = 0; lane < warp_size_; ++lane) {
+            if ((mask & (1ULL << lane)) == 0) {
+                continue;
+            }
+            uint32_t src_lane = lane;
+            if (inst.opcode == Opcode::SHFL_DOWN_F32) {
+                const uint64_t candidate = static_cast<uint64_t>(lane) + inst.imm_u32;
+                if (candidate < warp_size_) {
+                    src_lane = static_cast<uint32_t>(candidate);
+                }
+            } else {
+                const uint32_t candidate = lane ^ inst.imm_u32;
+                if (candidate < warp_size_ && (mask & (1ULL << candidate)) != 0) {
+                    src_lane = candidate;
+                }
+            }
+            write_f32(lane, inst.dst, snap[src_lane]);
+        }
+        stack_.back().next_pc = pc + 1u;
+        pop_completed_frames();
+        return;
+    }
+
     // Per-lane execution for arithmetic, special-register, and memory operations.
     for (uint32_t lane = 0; lane < warp_size_; ++lane) {
         if ((mask & (1ULL << lane)) == 0) {
@@ -433,7 +462,48 @@ void Warp::execute_step(const std::vector<Instruction>& program,
 
             case Opcode::CP_ASYNC_COMMIT:
             case Opcode::CP_ASYNC_WAIT:
+            case Opcode::SHFL_DOWN_F32:
+            case Opcode::SHFL_XOR_F32:
                 break;
+
+            case Opcode::ATOM_ADD_U32: {
+                const uint64_t addr = static_cast<uint64_t>(
+                    static_cast<int64_t>(read_u64(lane, inst.src1)) + inst.imm_i32);
+                const uint32_t old_val = global_mem.read_u32(addr);
+                global_mem.write_u32(addr, old_val + read_u32(lane, inst.src2));
+                write_u32(lane, inst.dst, old_val);
+                break;
+            }
+
+            case Opcode::ATOM_ADD_F32: {
+                const uint64_t addr = static_cast<uint64_t>(
+                    static_cast<int64_t>(read_u64(lane, inst.src1)) + inst.imm_i32);
+                const float old_val = global_mem.read_f32(addr);
+                global_mem.write_f32(addr, old_val + read_f32(lane, inst.src2));
+                write_f32(lane, inst.dst, old_val);
+                break;
+            }
+
+            case Opcode::ATOM_MIN_U32: {
+                const uint64_t addr = static_cast<uint64_t>(
+                    static_cast<int64_t>(read_u64(lane, inst.src1)) + inst.imm_i32);
+                const uint32_t old_val = global_mem.read_u32(addr);
+                const uint32_t cand = read_u32(lane, inst.src2);
+                global_mem.write_u32(addr, std::min(old_val, cand));
+                write_u32(lane, inst.dst, old_val);
+                break;
+            }
+
+            case Opcode::ATOM_CAS_U32: {
+                const uint64_t addr = static_cast<uint64_t>(
+                    static_cast<int64_t>(read_u64(lane, inst.src1)) + inst.imm_i32);
+                const uint32_t old_val = global_mem.read_u32(addr);
+                if (old_val == read_u32(lane, inst.src2)) {
+                    global_mem.write_u32(addr, read_u32(lane, inst.src3));
+                }
+                write_u32(lane, inst.dst, old_val);
+                break;
+            }
 
             case Opcode::BRA:
             case Opcode::BARRIER:

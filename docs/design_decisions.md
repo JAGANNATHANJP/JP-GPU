@@ -117,3 +117,19 @@ This document records architectural and implementation decisions with their rati
 - **Backward Compatibility:** All new config fields default to disabled/`CacheHint::CA`, preserving `v1.0` unit tests and baseline benchmark reproducibility.
 - **Pure A/B Isolation:** Retaining `32` SMs and identical execution pipelines ensures cycle deltas between `v1.0` and `v2.0` Stage 1 are attributable solely to memory architecture and async overlap.
 - **Hardware Realism:** Eliminates unbounded in-flight miss queuing, flat constant DRAM latency, and register-staged tile copies, exposing realistic memory-bound and double-buffered behavior.
+
+---
+
+### DD-010: JP-HPC v2.0 Stage 2 — Unified L1/SMEM, RegFile Bank Conflicts, Warp Shuffle, Atomics & Graph Analytics
+
+**Decision**: Extend `config/gpu_config_v2.json` (`JP-HPC v2.0`, Stage 2) while keeping `config/gpu_config.json` (`v1.0`) frozen:
+1. **Unified configurable L1/Shared Memory SRAM (`256 KiB`/SM):** Enforce `l1_cache.size_kb + shared_memory.size_kb == l1_cache.unified_sram_size_kb` when enabled. Default `v2.0` carveout is **`128 KiB` L1 (`8`-way) + `128 KiB` Shared Memory (`32` banks × `4 B`)**, doubling SMEM capacity for tiled/async kernels while preserving `v1.0` L1 size.
+2. **Register-file operand collector & bank conflicts:** Activate `register_file.num_banks = 4` (`bank_conflicts_enabled = true` in `v2.0`). Deduplicate repeated reads of the same register (broadcast), count distinct source registers per `reg % num_banks`, and charge `(max_per_bank - 1) * bank_access_latency_cycles` extra cycles.
+3. **Warp-level Shuffle & Global Atomics (`JP-ISA`):**
+   - `SHFL_DOWN_F32`, `SHFL_XOR_F32` (register-only lane exchange, snapshotted pre-write to prevent intra-warp clobbering, `INT32` pipe).
+   - `ATOM_ADD_U32`, `ATOM_ADD_F32`, `ATOM_MIN_U32`, `ATOM_CAS_U32` (L1-bypassing L2 RMW atomics with per-address contention serialization and coherent L1 `probe_hit`).
+4. **Graph Analytics & Shuffle Reduction workloads:** `workloads/graph_analytics/graph_workloads.hpp` (CSR `BFS`, `PageRank`, `SSSP`) and `build_reduction_shfl_f32_program()` in `workloads/reduction/reduction.hpp`.
+
+**Rationale**:
+- **Backward Compatibility:** All new config knobs default to `false`, preserving `v1.0` regression behavior.
+- **Architectural Fidelity:** Matches Ampere/Hopper unified SRAM carveouts, register-bank contention, warp-shuffle reductions without shared-memory `BARRIER` overhead, and L2-serialized irregular atomic traffic.

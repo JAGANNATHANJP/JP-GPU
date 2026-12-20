@@ -41,6 +41,10 @@ bool src1_is_64bit(Opcode op) noexcept {
         case Opcode::LD_GLOBAL_F64:
         case Opcode::ST_GLOBAL_F64:
         case Opcode::CP_ASYNC_F32:
+        case Opcode::ATOM_ADD_U32:
+        case Opcode::ATOM_ADD_F32:
+        case Opcode::ATOM_MIN_U32:
+        case Opcode::ATOM_CAS_U32:
             return true;
         default:
             return false;
@@ -155,6 +159,10 @@ ExecPipeline pipeline_of(Opcode op) noexcept {
         case Opcode::CP_ASYNC_F32:
         case Opcode::CP_ASYNC_COMMIT:
         case Opcode::CP_ASYNC_WAIT:
+        case Opcode::ATOM_ADD_U32:
+        case Opcode::ATOM_ADD_F32:
+        case Opcode::ATOM_MIN_U32:
+        case Opcode::ATOM_CAS_U32:
             return ExecPipeline::MEM;
 
         case Opcode::NOP:
@@ -178,6 +186,8 @@ ExecPipeline pipeline_of(Opcode op) noexcept {
         case Opcode::SET_GE_I32:
         case Opcode::SET_EQ_I32:
         case Opcode::ADDR_ADD_U32:
+        case Opcode::SHFL_DOWN_F32:
+        case Opcode::SHFL_XOR_F32:
             return ExecPipeline::INT32;
     }
     return ExecPipeline::CONTROL;
@@ -224,6 +234,12 @@ const char* opcode_name(Opcode op) noexcept {
         case Opcode::CP_ASYNC_F32:    return "CP_ASYNC_F32";
         case Opcode::CP_ASYNC_COMMIT: return "CP_ASYNC_COMMIT";
         case Opcode::CP_ASYNC_WAIT:   return "CP_ASYNC_WAIT";
+        case Opcode::SHFL_DOWN_F32:   return "SHFL_DOWN_F32";
+        case Opcode::SHFL_XOR_F32:    return "SHFL_XOR_F32";
+        case Opcode::ATOM_ADD_U32:    return "ATOM_ADD_U32";
+        case Opcode::ATOM_ADD_F32:    return "ATOM_ADD_F32";
+        case Opcode::ATOM_MIN_U32:    return "ATOM_MIN_U32";
+        case Opcode::ATOM_CAS_U32:    return "ATOM_CAS_U32";
         case Opcode::BRA:           return "BRA";
         case Opcode::BARRIER:       return "BARRIER";
         case Opcode::EXIT:          return "EXIT";
@@ -286,6 +302,8 @@ void Instruction::validate(uint32_t max_registers_per_thread) const {
         case Opcode::LD_GLOBAL_F64:
         case Opcode::LD_SHARED_F32:
         case Opcode::LD_SHARED_F64:
+        case Opcode::SHFL_DOWN_F32:
+        case Opcode::SHFL_XOR_F32:
             req_s1 = true;
             break;
 
@@ -308,6 +326,9 @@ void Instruction::validate(uint32_t max_registers_per_thread) const {
         case Opcode::ST_SHARED_F32:
         case Opcode::ST_SHARED_F64:
         case Opcode::CP_ASYNC_F32:
+        case Opcode::ATOM_ADD_U32:
+        case Opcode::ATOM_ADD_F32:
+        case Opcode::ATOM_MIN_U32:
             req_s1 = true;
             req_s2 = true;
             break;
@@ -315,6 +336,7 @@ void Instruction::validate(uint32_t max_registers_per_thread) const {
         case Opcode::IMAD:
         case Opcode::FFMA:
         case Opcode::DFMA:
+        case Opcode::ATOM_CAS_U32:
             req_s1 = true;
             req_s2 = true;
             req_s3 = true;
@@ -499,6 +521,41 @@ Instruction Instruction::make_cp_async_wait(uint32_t keep_in_flight) {
     Instruction inst;
     inst.opcode = Opcode::CP_ASYNC_WAIT;
     inst.imm_u32 = keep_in_flight;
+    return inst;
+}
+
+Instruction Instruction::make_shfl(Opcode op, uint16_t dst_reg, uint16_t src_reg,
+                                   uint32_t lane_delta_or_mask) {
+    Instruction inst;
+    inst.opcode = op;
+    inst.dst = dst_reg;
+    inst.src1 = src_reg;
+    inst.imm_u32 = lane_delta_or_mask;
+    return inst;
+}
+
+Instruction Instruction::make_atomic(Opcode op, uint16_t dst_reg,
+                                     uint16_t addr_pair, uint16_t val_reg,
+                                     int32_t offset_bytes) {
+    Instruction inst;
+    inst.opcode = op;
+    inst.dst = dst_reg;
+    inst.src1 = addr_pair;
+    inst.src2 = val_reg;
+    inst.imm_i32 = offset_bytes;
+    return inst;
+}
+
+Instruction Instruction::make_atomic_cas(uint16_t dst_reg, uint16_t addr_pair,
+                                         uint16_t cmp_reg, uint16_t val_reg,
+                                         int32_t offset_bytes) {
+    Instruction inst;
+    inst.opcode = Opcode::ATOM_CAS_U32;
+    inst.dst = dst_reg;
+    inst.src1 = addr_pair;
+    inst.src2 = cmp_reg;
+    inst.src3 = val_reg;
+    inst.imm_i32 = offset_bytes;
     return inst;
 }
 

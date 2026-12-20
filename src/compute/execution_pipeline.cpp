@@ -133,6 +133,10 @@ bool SMExecutionPipelines::is_long_latency(const Instruction& inst) const noexce
         case Opcode::LD_GLOBAL_F32:
         case Opcode::LD_GLOBAL_F64:
         case Opcode::CP_ASYNC_WAIT:
+        case Opcode::ATOM_ADD_U32:
+        case Opcode::ATOM_ADD_F32:
+        case Opcode::ATOM_MIN_U32:
+        case Opcode::ATOM_CAS_U32:
             return true;
         default:
             return false;

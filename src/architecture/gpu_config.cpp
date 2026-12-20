@@ -82,6 +82,7 @@ GPUConfig GPUConfig::load_from_file(const std::filesystem::path& path) {
         cfg.register_file.max_registers_per_thread  = get_or(r, "max_registers_per_thread",  cfg.register_file.max_registers_per_thread);
         cfg.register_file.num_banks                 = get_or(r, "num_banks",                 cfg.register_file.num_banks);
         cfg.register_file.bank_access_latency_cycles = get_or(r, "bank_access_latency_cycles", cfg.register_file.bank_access_latency_cycles);
+        cfg.register_file.bank_conflicts_enabled     = get_or(r, "bank_conflicts_enabled",     cfg.register_file.bank_conflicts_enabled);
     }
 
     // --- Shared memory ---
@@ -106,6 +107,8 @@ GPUConfig GPUConfig::load_from_file(const std::filesystem::path& path) {
         cfg.l1_cache.write_policy       = get_or<std::string>(l1, "write_policy",       cfg.l1_cache.write_policy);
         cfg.l1_cache.mshr_enabled       = get_or(l1, "mshr_enabled",       cfg.l1_cache.mshr_enabled);
         cfg.l1_cache.mshr_entries       = get_or(l1, "mshr_entries",       cfg.l1_cache.mshr_entries);
+        cfg.l1_cache.unified_l1_shared_enabled = get_or(l1, "unified_l1_shared_enabled", cfg.l1_cache.unified_l1_shared_enabled);
+        cfg.l1_cache.unified_sram_size_kb      = get_or(l1, "unified_sram_size_kb",      cfg.l1_cache.unified_sram_size_kb);
     }
 
     // --- L2 cache ---
@@ -255,8 +258,19 @@ void GPUConfig::validate() const {
     check_cache("l1_cache", l1_cache.size_kb, l1_cache.line_size_bytes, l1_cache.associativity);
     check_cache("l2_cache", l2_cache.size_kb, l2_cache.line_size_bytes, l2_cache.associativity);
     check(l2_cache.num_partitions >= 1, "l2_cache num_partitions must be >= 1");
+    if (register_file.bank_conflicts_enabled) {
+        check(register_file.num_banks >= 1,
+              "register_file num_banks must be >= 1 when bank_conflicts_enabled");
+    }
     if (l1_cache.mshr_enabled) {
         check(l1_cache.mshr_entries >= 1, "l1_cache mshr_entries must be >= 1 when mshr_enabled");
+    }
+    if (l1_cache.unified_l1_shared_enabled) {
+        check(l1_cache.size_kb + shared_memory.size_kb == l1_cache.unified_sram_size_kb,
+              "unified L1/SMEM invariant violated: l1_cache.size_kb (" +
+              std::to_string(l1_cache.size_kb) + ") + shared_memory.size_kb (" +
+              std::to_string(shared_memory.size_kb) + ") != unified_sram_size_kb (" +
+              std::to_string(l1_cache.unified_sram_size_kb) + ")");
     }
     if (l2_cache.mshr_enabled) {
         check(l2_cache.mshr_entries_per_partition >= 1,
@@ -368,6 +382,8 @@ void GPUConfig::print_summary() const {
     row("L1 MSHRs",                      l1_cache.mshr_enabled ? std::to_string(l1_cache.mshr_entries) : std::string("disabled (unbounded)"));
     row("L2 MSHRs/partition",            l2_cache.mshr_enabled ? std::to_string(l2_cache.mshr_entries_per_partition) : std::string("disabled (unbounded)"));
     row("DRAM row-buffer model",         global_memory.row_buffer_enabled ? std::string("open-page HBM") : std::string("flat latency"));
+    row("Unified L1/SMEM SRAM",          l1_cache.unified_l1_shared_enabled ? (std::to_string(l1_cache.unified_sram_size_kb) + " KB (" + std::to_string(l1_cache.size_kb) + "/" + std::to_string(shared_memory.size_kb) + ")") : std::string("separate pools"));
+    row("RegFile bank conflicts",        register_file.bank_conflicts_enabled ? std::string("enabled") : std::string("disabled"));
     row("Transaction size (bytes)",      global_memory.transaction_size_bytes);
     row("Coalescing enabled",            global_memory.coalescing_enabled ? "yes" : "no");
 

@@ -36,6 +36,7 @@ struct RegisterFileConfig {
     uint32_t max_registers_per_thread  = 255;
     uint32_t num_banks                 = 4;
     uint32_t bank_access_latency_cycles = 1;
+    bool     bank_conflicts_enabled     = false;
 };
 
 /// Shared-memory configuration.
@@ -58,6 +59,8 @@ struct L1CacheConfig {
     std::string write_policy           = "write_back";
     bool        mshr_enabled           = false;
     uint32_t    mshr_entries           = 32;
+    bool        unified_l1_shared_enabled = false;
+    uint32_t    unified_sram_size_kb      = 256;
 };
 
 /// L2-cache configuration.

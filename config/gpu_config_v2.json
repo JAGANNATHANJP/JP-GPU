@@ -2,7 +2,7 @@
     "architecture": {
         "name": "JP-HPC",
         "version": "2.0",
-        "description": "JP-HPC v2.0 Stage 1 — 32 SMs, 1024 GB/s HBM, MSHRs, Row-Buffer DRAM, cp.async"
+        "description": "JP-HPC v2.0 Stage 2 — 32 SMs, 1024 GB/s HBM, 256 KB Unified L1/SMEM, RegBank Conflicts, MSHRs, Row-Buffer DRAM"
     },
 
     "compute": {
@@ -27,11 +27,12 @@
         "register_width_bits": 32,
         "max_registers_per_thread": 255,
         "num_banks": 4,
-        "bank_access_latency_cycles": 1
+        "bank_access_latency_cycles": 1,
+        "bank_conflicts_enabled": true
     },
 
     "shared_memory": {
-        "size_kb": 64,
+        "size_kb": 128,
         "num_banks": 32,
         "bank_width_bytes": 4,
         "access_latency_cycles": 1,
@@ -47,7 +48,9 @@
         "replacement_policy": "LRU",
         "write_policy": "write_back",
         "mshr_enabled": true,
-        "mshr_entries": 32
+        "mshr_entries": 32,
+        "unified_l1_shared_enabled": true,
+        "unified_sram_size_kb": 256
     },
 
     "l2_cache": {

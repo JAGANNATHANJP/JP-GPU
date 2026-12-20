@@ -106,6 +106,16 @@ enum class Opcode : uint16_t {
     CP_ASYNC_COMMIT, // Seal current open cp.async ops into a committed async group
     CP_ASYNC_WAIT,   // Wait until <= imm_u32 committed cp.async groups remain in flight
 
+    // Warp-level Shuffle (INT32/MIO pipe; register-to-register lane exchange)
+    SHFL_DOWN_F32,   // R[dst][lane] = lane+imm < warp_size ? R[src1][lane+imm] : R[src1][lane]
+    SHFL_XOR_F32,    // R[dst][lane] = active(lane^imm) ? R[src1][lane^imm] : R[src1][lane]
+
+    // Global Atomic RMW (MEM pipe; bypasses L1 allocation, serialized in L2)
+    ATOM_ADD_U32,    // R[dst] = old; *u32(Pair[src1]+imm_i32) = old + R[src2]
+    ATOM_ADD_F32,    // R[dst] = old; *f32(Pair[src1]+imm_i32) = old + R[src2]
+    ATOM_MIN_U32,    // R[dst] = old; *u32(Pair[src1]+imm_i32) = min(old, R[src2])
+    ATOM_CAS_U32,    // R[dst] = old; if (old == R[src2]) *u32(Pair[src1]+imm_i32) = R[src3]
+
     // Control Flow & Synchronization (CONTROL pipeline)
     BRA,             // Unconditional (src1 == kInvalidReg) or conditional (R[src1] != 0) branch
     BARRIER,         // Block-level synchronization (__syncthreads)
@@ -187,6 +197,14 @@ struct Instruction {
                                                        CacheHint hint = CacheHint::CG);
     [[nodiscard]] static Instruction make_cp_async_commit();
     [[nodiscard]] static Instruction make_cp_async_wait(uint32_t keep_in_flight = 0);
+    [[nodiscard]] static Instruction make_shfl(Opcode op, uint16_t dst_reg, uint16_t src_reg,
+                                              uint32_t lane_delta_or_mask);
+    [[nodiscard]] static Instruction make_atomic(Opcode op, uint16_t dst_reg,
+                                                uint16_t addr_pair, uint16_t val_reg,
+                                                int32_t offset_bytes = 0);
+    [[nodiscard]] static Instruction make_atomic_cas(uint16_t dst_reg, uint16_t addr_pair,
+                                                    uint16_t cmp_reg, uint16_t val_reg,
+                                                    int32_t offset_bytes = 0);
 
     [[nodiscard]] static Instruction make_bra(uint32_t target, uint16_t pred_reg = kInvalidReg,
                                               uint32_t reconverge = 0);

@@ -58,4 +58,71 @@ namespace jpgpu::workloads {
     };
 }
 
+/// Build warp-shuffle FP32 block reduction kernel using SHFL_DOWN_F32 (1 BARRIER vs log2(B)+1).
+/// Requires power-of-2 blockDim.x in [32, 1024] and shared_mem_bytes >= (blockDim.x / 32) * 4.
+/// Kernel params: [0]=in_ptr (u64), [1]=partial_sums_ptr (u64), [2]=N (u32).
+[[nodiscard]] inline std::vector<Instruction> build_reduction_shfl_f32_program() {
+    return {
+        /* 0 */ Instruction::make_mov_sr(0, SpecialReg::BlockIdxX),
+        /* 1 */ Instruction::make_mov_sr(1, SpecialReg::BlockDimX),
+        /* 2 */ Instruction::make_mov_sr(2, SpecialReg::ThreadIdxX),
+        /* 3 */ Instruction::make_mov_sr(11, SpecialReg::LaneId),             // lane = tid % 32
+        /* 4 */ Instruction::make_shift_imm(Opcode::ISHR_IMM, 12, 2, 5),    // warp_id = tid >> 5
+        /* 5 */ Instruction::make_shift_imm(Opcode::ISHR_IMM, 13, 1, 5),    // num_warps = bdim >> 5
+        /* 6 */ Instruction::make_alu4(Opcode::IMAD, 3, 0, 1, 2),           // idx
+        /* 7 */ Instruction::make_ld_param_u32(4, 2),                       // N
+        /* 8 */ Instruction::make_mov_imm_f32(5, 0.0f),                     // val = 0.0f
+        /* 9 */ Instruction::make_alu3(Opcode::SET_LT_I32, 6, 3, 4),        // idx < N
+        /*10 */ Instruction::make_bra(12, 6, 15),
+        /*11 */ Instruction::make_bra(15, kInvalidReg, 15),
+        /*12 */ Instruction::make_ld_param_u64(8, 0),                       // R8:R9 = in
+        /*13 */ Instruction::make_addr_add_u32(14, 8, 3, 4),
+        /*14 */ Instruction::make_load(Opcode::LD_GLOBAL_F32, 5, 14),
+        // Intra-warp butterfly reduction purely in registers (zero BARRIER, zero SMEM)
+        /*15 */ Instruction::make_shfl(Opcode::SHFL_DOWN_F32, 7, 5, 16),
+        /*16 */ Instruction::make_alu3(Opcode::FADD, 5, 5, 7),
+        /*17 */ Instruction::make_shfl(Opcode::SHFL_DOWN_F32, 7, 5, 8),
+        /*18 */ Instruction::make_alu3(Opcode::FADD, 5, 5, 7),
+        /*19 */ Instruction::make_shfl(Opcode::SHFL_DOWN_F32, 7, 5, 4),
+        /*20 */ Instruction::make_alu3(Opcode::FADD, 5, 5, 7),
+        /*21 */ Instruction::make_shfl(Opcode::SHFL_DOWN_F32, 7, 5, 2),
+        /*22 */ Instruction::make_alu3(Opcode::FADD, 5, 5, 7),
+        /*23 */ Instruction::make_shfl(Opcode::SHFL_DOWN_F32, 7, 5, 1),
+        /*24 */ Instruction::make_alu3(Opcode::FADD, 5, 5, 7),
+        /*25 */ Instruction::make_mov_imm_u32(16, 0),
+        /*26 */ Instruction::make_alu3(Opcode::SET_EQ_I32, 6, 11, 16),      // lane == 0
+        /*27 */ Instruction::make_bra(29, 6, 31),
+        /*28 */ Instruction::make_bra(31, kInvalidReg, 31),
+        /*29 */ Instruction::make_shift_imm(Opcode::ISHL_IMM, 17, 12, 2),   // warp_id * 4
+        /*30 */ Instruction::make_store(Opcode::ST_SHARED_F32, 17, 5),      // sdata[warp_id]
+        /*31 */ Instruction::make_barrier(),                                // single block barrier
+        /*32 */ Instruction::make_alu3(Opcode::SET_EQ_I32, 6, 12, 16),      // warp_id == 0
+        /*33 */ Instruction::make_bra(35, 6, 57),
+        /*34 */ Instruction::make_bra(57, kInvalidReg, 57),
+        /*35 */ Instruction::make_mov_imm_f32(5, 0.0f),
+        /*36 */ Instruction::make_alu3(Opcode::SET_LT_I32, 6, 11, 13),      // lane < num_warps
+        /*37 */ Instruction::make_bra(39, 6, 41),
+        /*38 */ Instruction::make_bra(41, kInvalidReg, 41),
+        /*39 */ Instruction::make_shift_imm(Opcode::ISHL_IMM, 17, 11, 2),
+        /*40 */ Instruction::make_load(Opcode::LD_SHARED_F32, 5, 17),
+        /*41 */ Instruction::make_shfl(Opcode::SHFL_DOWN_F32, 7, 5, 16),
+        /*42 */ Instruction::make_alu3(Opcode::FADD, 5, 5, 7),
+        /*43 */ Instruction::make_shfl(Opcode::SHFL_DOWN_F32, 7, 5, 8),
+        /*44 */ Instruction::make_alu3(Opcode::FADD, 5, 5, 7),
+        /*45 */ Instruction::make_shfl(Opcode::SHFL_DOWN_F32, 7, 5, 4),
+        /*46 */ Instruction::make_alu3(Opcode::FADD, 5, 5, 7),
+        /*47 */ Instruction::make_shfl(Opcode::SHFL_DOWN_F32, 7, 5, 2),
+        /*48 */ Instruction::make_alu3(Opcode::FADD, 5, 5, 7),
+        /*49 */ Instruction::make_shfl(Opcode::SHFL_DOWN_F32, 7, 5, 1),
+        /*50 */ Instruction::make_alu3(Opcode::FADD, 5, 5, 7),
+        /*51 */ Instruction::make_alu3(Opcode::SET_EQ_I32, 6, 11, 16),      // lane == 0
+        /*52 */ Instruction::make_bra(54, 6, 57),
+        /*53 */ Instruction::make_bra(57, kInvalidReg, 57),
+        /*54 */ Instruction::make_ld_param_u64(8, 1),                       // R8:R9 = partial_sums
+        /*55 */ Instruction::make_addr_add_u32(14, 8, 0, 4),
+        /*56 */ Instruction::make_store(Opcode::ST_GLOBAL_F32, 14, 5),
+        /*57 */ Instruction::make_exit()
+    };
+}
+
 } // namespace jpgpu::workloads

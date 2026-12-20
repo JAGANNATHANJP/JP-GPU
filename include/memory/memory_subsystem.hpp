@@ -50,6 +50,9 @@ struct MemorySubsystemStats {
     uint64_t shared_accesses           = 0;
     uint64_t shared_bank_conflicts     = 0;
     uint64_t shared_conflict_cycles    = 0;
+
+    uint64_t atomic_ops                = 0;
+    uint64_t atomic_contention_cycles  = 0;
 };
 
 /// Shared on-chip crossbar, partitioned L2 cache, MSHR tables, and HBM/DDR memory controllers.
@@ -78,6 +81,14 @@ public:
         uint64_t issue_cycle,
         uint32_t sm_id = 0,
         CacheHint hint = CacheHint::CA);
+
+    /// Resolve a warp's global atomic RMW (bypasses L1 allocation, serialized in L2).
+    /// Charges (max_same_addr_lanes - 1) extra cycles for intra-warp address contention.
+    [[nodiscard]] GlobalAccessResult try_access_atomic_warp(
+        SetAssociativeCache& l1_cache,
+        uint32_t sm_id,
+        const std::vector<uint64_t>& active_addrs,
+        uint64_t issue_cycle);
 
     /// Resolve a warp's shared-memory instruction with 32-bank conflict accounting.
     [[nodiscard]] uint32_t access_shared_warp(const std::vector<uint64_t>& active_addrs,

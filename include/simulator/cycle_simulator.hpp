@@ -39,6 +39,8 @@ struct CycleStats {
     uint64_t stall_pipe_structural    = 0;
     uint64_t stall_barrier            = 0;
     uint64_t stall_not_selected       = 0;
+    uint64_t reg_bank_conflicts       = 0;
+    uint64_t reg_bank_conflict_cycles = 0;
 
     uint64_t pipe_accepted_int32      = 0;
     uint64_t pipe_accepted_fp32       = 0;
@@ -80,6 +82,8 @@ struct CycleStats {
     uint64_t shared_mem_accesses          = 0;
     uint64_t shared_mem_bank_conflicts    = 0;
     uint64_t shared_mem_conflict_cycles   = 0;
+    uint64_t atomic_ops                   = 0;
+    uint64_t atomic_contention_cycles     = 0;
 
     std::vector<uint64_t> blocks_per_sm;
 };

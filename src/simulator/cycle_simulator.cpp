@@ -125,6 +125,8 @@ CycleStats CycleSimulator::run(const KernelLaunch& kernel,
         out.stall_pipe_structural += s.stall_pipe_structural;
         out.stall_barrier += s.stall_barrier;
         out.stall_not_selected += s.stall_not_selected;
+        out.reg_bank_conflicts += s.reg_bank_conflicts;
+        out.reg_bank_conflict_cycles += s.reg_bank_conflict_cycles;
         out.pipe_accepted_int32 += p.pool(ExecPipeline::INT32).accepted_count();
         out.pipe_accepted_fp32 += p.pool(ExecPipeline::FP32).accepted_count();
         out.pipe_accepted_fp64 += p.pool(ExecPipeline::FP64).accepted_count();
@@ -204,6 +206,8 @@ CycleStats CycleSimulator::run(const KernelLaunch& kernel,
         out.shared_mem_accesses = ms.shared_accesses;
         out.shared_mem_bank_conflicts = ms.shared_bank_conflicts;
         out.shared_mem_conflict_cycles = ms.shared_conflict_cycles;
+        out.atomic_ops = ms.atomic_ops;
+        out.atomic_contention_cycles = ms.atomic_contention_cycles;
     }
 
     return out;
