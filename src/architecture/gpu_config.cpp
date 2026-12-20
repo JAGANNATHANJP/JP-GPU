@@ -104,6 +104,8 @@ GPUConfig GPUConfig::load_from_file(const std::filesystem::path& path) {
         cfg.l1_cache.miss_penalty_cycles = get_or(l1, "miss_penalty_cycles", cfg.l1_cache.miss_penalty_cycles);
         cfg.l1_cache.replacement_policy = get_or<std::string>(l1, "replacement_policy", cfg.l1_cache.replacement_policy);
         cfg.l1_cache.write_policy       = get_or<std::string>(l1, "write_policy",       cfg.l1_cache.write_policy);
+        cfg.l1_cache.mshr_enabled       = get_or(l1, "mshr_enabled",       cfg.l1_cache.mshr_enabled);
+        cfg.l1_cache.mshr_entries       = get_or(l1, "mshr_entries",       cfg.l1_cache.mshr_entries);
     }
 
     // --- L2 cache ---
@@ -117,6 +119,8 @@ GPUConfig GPUConfig::load_from_file(const std::filesystem::path& path) {
         cfg.l2_cache.replacement_policy = get_or<std::string>(l2, "replacement_policy", cfg.l2_cache.replacement_policy);
         cfg.l2_cache.write_policy       = get_or<std::string>(l2, "write_policy",       cfg.l2_cache.write_policy);
         cfg.l2_cache.num_partitions     = get_or(l2, "num_partitions",     cfg.l2_cache.num_partitions);
+        cfg.l2_cache.mshr_enabled       = get_or(l2, "mshr_enabled",       cfg.l2_cache.mshr_enabled);
+        cfg.l2_cache.mshr_entries_per_partition = get_or(l2, "mshr_entries_per_partition", cfg.l2_cache.mshr_entries_per_partition);
     }
 
     // --- Global memory ---
@@ -130,6 +134,14 @@ GPUConfig GPUConfig::load_from_file(const std::filesystem::path& path) {
         cfg.global_memory.max_outstanding_requests_per_mc = get_or(gm, "max_outstanding_requests_per_mc", cfg.global_memory.max_outstanding_requests_per_mc);
         cfg.global_memory.transaction_size_bytes        = get_or(gm, "transaction_size_bytes",        cfg.global_memory.transaction_size_bytes);
         cfg.global_memory.coalescing_enabled            = get_or(gm, "coalescing_enabled",            cfg.global_memory.coalescing_enabled);
+        cfg.global_memory.row_buffer_enabled            = get_or(gm, "row_buffer_enabled",            cfg.global_memory.row_buffer_enabled);
+        cfg.global_memory.banks_per_mc                  = get_or(gm, "banks_per_mc",                  cfg.global_memory.banks_per_mc);
+        cfg.global_memory.row_size_bytes                = get_or(gm, "row_size_bytes",                cfg.global_memory.row_size_bytes);
+        cfg.global_memory.dram_base_latency_cycles      = get_or(gm, "dram_base_latency_cycles",      cfg.global_memory.dram_base_latency_cycles);
+        cfg.global_memory.t_cas_cycles                  = get_or(gm, "t_cas_cycles",                  cfg.global_memory.t_cas_cycles);
+        cfg.global_memory.t_rcd_cycles                  = get_or(gm, "t_rcd_cycles",                  cfg.global_memory.t_rcd_cycles);
+        cfg.global_memory.t_rp_cycles                   = get_or(gm, "t_rp_cycles",                   cfg.global_memory.t_rp_cycles);
+        cfg.global_memory.rw_turnaround_cycles          = get_or(gm, "rw_turnaround_cycles",          cfg.global_memory.rw_turnaround_cycles);
     }
 
     // --- Interconnect ---
@@ -243,6 +255,13 @@ void GPUConfig::validate() const {
     check_cache("l1_cache", l1_cache.size_kb, l1_cache.line_size_bytes, l1_cache.associativity);
     check_cache("l2_cache", l2_cache.size_kb, l2_cache.line_size_bytes, l2_cache.associativity);
     check(l2_cache.num_partitions >= 1, "l2_cache num_partitions must be >= 1");
+    if (l1_cache.mshr_enabled) {
+        check(l1_cache.mshr_entries >= 1, "l1_cache mshr_entries must be >= 1 when mshr_enabled");
+    }
+    if (l2_cache.mshr_enabled) {
+        check(l2_cache.mshr_entries_per_partition >= 1,
+              "l2_cache mshr_entries_per_partition must be >= 1 when mshr_enabled");
+    }
 
     // Global memory
     check(global_memory.size_mb >= 1,     "global_memory size_mb must be >= 1");
@@ -254,6 +273,14 @@ void GPUConfig::validate() const {
           "memory_bus_width_bits must be a positive multiple of 8");
     check(global_memory.transfers_per_clock >= 1,
           "transfers_per_clock must be >= 1");
+    if (global_memory.row_buffer_enabled) {
+        check(is_pow2(global_memory.banks_per_mc),
+              "global_memory banks_per_mc must be a power of 2");
+        check(is_pow2(global_memory.row_size_bytes),
+              "global_memory row_size_bytes must be a power of 2");
+        check(global_memory.row_size_bytes >= l2_cache.line_size_bytes,
+              "global_memory row_size_bytes must be >= l2_cache.line_size_bytes");
+    }
 
     // Clock
     check(clock.core_clock_mhz >= 1,   "core_clock_mhz must be >= 1");
@@ -338,6 +365,9 @@ void GPUConfig::print_summary() const {
     row("Bus width (bits)",              global_memory.memory_bus_width_bits);
     row("Transfers per clock",           global_memory.transfers_per_clock);
     row("Max outstanding reqs per MC",   global_memory.max_outstanding_requests_per_mc);
+    row("L1 MSHRs",                      l1_cache.mshr_enabled ? std::to_string(l1_cache.mshr_entries) : std::string("disabled (unbounded)"));
+    row("L2 MSHRs/partition",            l2_cache.mshr_enabled ? std::to_string(l2_cache.mshr_entries_per_partition) : std::string("disabled (unbounded)"));
+    row("DRAM row-buffer model",         global_memory.row_buffer_enabled ? std::string("open-page HBM") : std::string("flat latency"));
     row("Transaction size (bytes)",      global_memory.transaction_size_bytes);
     row("Coalescing enabled",            global_memory.coalescing_enabled ? "yes" : "no");
 

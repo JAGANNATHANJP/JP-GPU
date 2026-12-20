@@ -49,6 +49,15 @@ PipelinePortPool::PipelinePortPool(uint32_t num_ports, uint32_t initiation_inter
 {
 }
 
+bool PipelinePortPool::can_accept(uint64_t cycle) const noexcept {
+    for (uint64_t free_at : port_free_cycle_) {
+        if (free_at <= cycle) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool PipelinePortPool::try_accept(uint64_t cycle) {
     for (uint64_t& free_at : port_free_cycle_) {
         if (free_at <= cycle) {
@@ -78,6 +87,10 @@ SMExecutionPipelines::SMExecutionPipelines(const GPUConfig& config,
           PipelinePortPool(std::max(1u, config.compute.warp_schedulers_per_sm), 1u)
       }
 {
+}
+
+bool SMExecutionPipelines::can_accept(ExecPipeline pipe, uint64_t cycle) const noexcept {
+    return pools_[pipe_index(pipe)].can_accept(cycle);
 }
 
 bool SMExecutionPipelines::try_accept(ExecPipeline pipe, uint64_t cycle) {
@@ -119,6 +132,7 @@ bool SMExecutionPipelines::is_long_latency(const Instruction& inst) const noexce
         case Opcode::LD_GLOBAL_I32:
         case Opcode::LD_GLOBAL_F32:
         case Opcode::LD_GLOBAL_F64:
+        case Opcode::CP_ASYNC_WAIT:
             return true;
         default:
             return false;

@@ -102,4 +102,18 @@ This document records architectural and implementation decisions with their rati
 - `256 GB/s` (`12 FLOP/B` FP64 ridge) or `384 GB/s` (`8 FLOP/B` FP64 ridge): Lower pin/controller count, but leaves memory-bound HPC stencils at `33.3%–50%` of peak FP64 vs. `66.7%` at `512 GB/s`.
 - `64 KB` L1 / `4 MiB` L2: Half the working-set capacity per SM (`128 KB/SM` L2 vs. `256 KB/SM` L2).
 
+---
 
+### DD-009: JP-HPC v2.0 Stage 1 — Realistic Memory Pipeline & Async Data Movement
+
+**Decision**: Keep `config/gpu_config.json` (`JP-HPC v1.0`) frozen as the baseline and add `config/gpu_config_v2.json` (`JP-HPC v2.0`, Stage 1) with **identical compute** (`32` SMs @ `1.5 GHz`, `64` FP32 / `32` FP64 / `32` INT32 lanes/SM) for pure memory-subsystem A/B comparison, upgrading the memory pipeline with:
+1. **Finite non-blocking MSHRs:** `32` L1 MSHR entries/SM and `64` L2 MSHR entries/partition (`512` GPU-wide) with secondary-miss merging and `stall_mshr_full` backpressure.
+2. **HBM-class DRAM & open-page row-buffer controller:** `8 × 512`-bit (`64 B`/transfer) @ `1.0 GHz` DDR = **`1,024 GB/s`** (`32 GB/s/SM`, FMA ridge **`6.0 FLOP/B` FP32** / **`3.0 FLOP/B` FP64**), `16` banks/MC, `2 KiB` row size, `tRP=22`, `tRCD=22`, `tCAS=22`, `rw_turnaround=6`, `dram_base_latency=156` core cycles (row hit `178`, cold empty `200` matching `v1.0`, conflict `222`), and `1,024 B/cycle` crossbar (`1,536 GB/s` @ `1.5 GHz`, preserving `1.5×` DRAM headroom).
+3. **Cache policy hints (`CacheHint`):** `CA` (default, L1+L2), `CG` (bypass L1 allocation, allocate L2), `CS` (bypass L1 allocation, L2 evict-first streaming).
+4. **Async global→shared copy (`cp.async`):** Additive `JP-ISA` opcodes `CP_ASYNC_F32`, `CP_ASYNC_COMMIT`, and `CP_ASYNC_WAIT(keep_n)` bypassing registers for double-buffered tiled kernels.
+5. **Nsight Compute (`ncu`)-style attribution:** Split `stall_data_dependency` into `stall_long_scoreboard` and `stall_short_scoreboard`, add `stall_mshr_full` and `stall_not_selected`, and split L2 demand vs. write-back hit/miss counters.
+
+**Rationale**:
+- **Backward Compatibility:** All new config fields default to disabled/`CacheHint::CA`, preserving `v1.0` unit tests and baseline benchmark reproducibility.
+- **Pure A/B Isolation:** Retaining `32` SMs and identical execution pipelines ensures cycle deltas between `v1.0` and `v2.0` Stage 1 are attributable solely to memory architecture and async overlap.
+- **Hardware Realism:** Eliminates unbounded in-flight miss queuing, flat constant DRAM latency, and register-staged tile copies, exposing realistic memory-bound and double-buffered behavior.

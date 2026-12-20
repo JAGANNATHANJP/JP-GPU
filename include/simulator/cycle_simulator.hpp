@@ -33,8 +33,12 @@ struct CycleStats {
     double   achieved_occupancy_pct   = 0.0;
 
     uint64_t stall_data_dependency    = 0;
+    uint64_t stall_long_scoreboard    = 0;
+    uint64_t stall_short_scoreboard   = 0;
+    uint64_t stall_mshr_full          = 0;
     uint64_t stall_pipe_structural    = 0;
     uint64_t stall_barrier            = 0;
+    uint64_t stall_not_selected       = 0;
 
     uint64_t pipe_accepted_int32      = 0;
     uint64_t pipe_accepted_fp32       = 0;
@@ -51,14 +55,27 @@ struct CycleStats {
     uint64_t l1_hits                      = 0;
     uint64_t l1_misses                    = 0;
     double   l1_hit_rate_pct              = 0.0;
+    uint64_t l1_mshr_merges               = 0;
+    uint64_t l1_mshr_full_stalls          = 0;
 
     uint64_t l2_hits                      = 0;
     uint64_t l2_misses                    = 0;
     double   l2_hit_rate_pct              = 0.0;
+    uint64_t l2_demand_hits               = 0;
+    uint64_t l2_demand_misses             = 0;
+    uint64_t l2_wb_hits                   = 0;
+    uint64_t l2_wb_misses                 = 0;
+    uint64_t l2_mshr_merges               = 0;
+    uint64_t l2_mshr_full_stalls          = 0;
 
     uint64_t dram_requests                = 0;
     uint64_t dram_bytes_transferred       = 0;
     double   effective_dram_bw_gbps       = 0.0;
+    uint64_t dram_row_hits                = 0;
+    uint64_t dram_row_misses              = 0;
+    uint64_t dram_row_empty               = 0;
+    double   dram_row_hit_rate_pct        = 0.0;
+    uint64_t dram_rw_turnarounds          = 0;
 
     uint64_t shared_mem_accesses          = 0;
     uint64_t shared_mem_bank_conflicts    = 0;

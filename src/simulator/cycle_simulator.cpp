@@ -119,8 +119,12 @@ CycleStats CycleSimulator::run(const KernelLaunch& kernel,
         out.fp64_ops += s.fp64_ops;
         out.int32_ops += s.int32_ops;
         out.stall_data_dependency += s.stall_data_dependency;
+        out.stall_long_scoreboard += s.stall_long_scoreboard;
+        out.stall_short_scoreboard += s.stall_short_scoreboard;
+        out.stall_mshr_full += s.stall_mshr_full;
         out.stall_pipe_structural += s.stall_pipe_structural;
         out.stall_barrier += s.stall_barrier;
+        out.stall_not_selected += s.stall_not_selected;
         out.pipe_accepted_int32 += p.pool(ExecPipeline::INT32).accepted_count();
         out.pipe_accepted_fp32 += p.pool(ExecPipeline::FP32).accepted_count();
         out.pipe_accepted_fp64 += p.pool(ExecPipeline::FP64).accepted_count();
@@ -167,8 +171,16 @@ CycleStats CycleSimulator::run(const KernelLaunch& kernel,
                 (static_cast<double>(ms.l1_hits) /
                  static_cast<double>(ms.l1_hits + ms.l1_misses)) * 100.0;
         }
+        out.l1_mshr_merges = ms.l1_mshr_merges;
+        out.l1_mshr_full_stalls = ms.l1_mshr_full_stalls;
         out.l2_hits = ms.l2_hits;
         out.l2_misses = ms.l2_misses;
+        out.l2_demand_hits = ms.l2_demand_hits;
+        out.l2_demand_misses = ms.l2_demand_misses;
+        out.l2_wb_hits = ms.l2_wb_hits;
+        out.l2_wb_misses = ms.l2_wb_misses;
+        out.l2_mshr_merges = ms.l2_mshr_merges;
+        out.l2_mshr_full_stalls = ms.l2_mshr_full_stalls;
         if (ms.l2_hits + ms.l2_misses > 0) {
             out.l2_hit_rate_pct =
                 (static_cast<double>(ms.l2_hits) /
@@ -176,6 +188,15 @@ CycleStats CycleSimulator::run(const KernelLaunch& kernel,
         }
         out.dram_requests = ms.dram_requests;
         out.dram_bytes_transferred = ms.dram_bytes_transferred;
+        out.dram_row_hits = ms.dram_row_hits;
+        out.dram_row_misses = ms.dram_row_misses;
+        out.dram_row_empty = ms.dram_row_empty;
+        const uint64_t row_total = ms.dram_row_hits + ms.dram_row_misses + ms.dram_row_empty;
+        if (row_total > 0) {
+            out.dram_row_hit_rate_pct =
+                (static_cast<double>(ms.dram_row_hits) / static_cast<double>(row_total)) * 100.0;
+        }
+        out.dram_rw_turnarounds = ms.dram_rw_turnarounds;
         if (out.simulated_time_us > 0.0) {
             out.effective_dram_bw_gbps =
                 static_cast<double>(ms.dram_bytes_transferred) / (out.simulated_time_us * 1000.0);

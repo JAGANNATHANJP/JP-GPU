@@ -423,6 +423,18 @@ void Warp::execute_step(const std::vector<Instruction>& program,
                 break;
             }
 
+            case Opcode::CP_ASYNC_F32: {
+                const uint64_t gaddr = static_cast<uint64_t>(
+                    static_cast<int64_t>(read_u64(lane, inst.src1)) + inst.imm_i32);
+                const uint32_t soff = read_u32(lane, inst.src2);
+                shared_mem.write_f32(static_cast<uint64_t>(soff), global_mem.read_f32(gaddr));
+                break;
+            }
+
+            case Opcode::CP_ASYNC_COMMIT:
+            case Opcode::CP_ASYNC_WAIT:
+                break;
+
             case Opcode::BRA:
             case Opcode::BARRIER:
             case Opcode::EXIT:

@@ -56,6 +56,8 @@ struct L1CacheConfig {
     uint32_t    miss_penalty_cycles    = 10;
     std::string replacement_policy     = "LRU";
     std::string write_policy           = "write_back";
+    bool        mshr_enabled           = false;
+    uint32_t    mshr_entries           = 32;
 };
 
 /// L2-cache configuration.
@@ -68,6 +70,8 @@ struct L2CacheConfig {
     std::string replacement_policy     = "LRU";
     std::string write_policy           = "write_back";
     uint32_t    num_partitions         = 8;
+    bool        mshr_enabled           = false;
+    uint32_t    mshr_entries_per_partition = 64;
 };
 
 /// Global-memory / DRAM configuration.
@@ -80,6 +84,14 @@ struct GlobalMemoryConfig {
     uint32_t max_outstanding_requests_per_mc = 32;
     uint32_t transaction_size_bytes    = 32;
     bool     coalescing_enabled        = true;
+    bool     row_buffer_enabled        = false;
+    uint32_t banks_per_mc              = 16;
+    uint32_t row_size_bytes            = 2048;
+    uint32_t dram_base_latency_cycles  = 156;
+    uint32_t t_cas_cycles              = 22;
+    uint32_t t_rcd_cycles              = 22;
+    uint32_t t_rp_cycles               = 22;
+    uint32_t rw_turnaround_cycles      = 6;
 };
 
 /// On-chip interconnect configuration.

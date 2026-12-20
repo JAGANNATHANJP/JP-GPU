@@ -149,6 +149,42 @@ int main(int argc, char* argv[]) {
                                    workloads::build_gemm_tiled_f32_program(TILE, true),
                                    {d_a, d_b, d_c, N}};
             rows.push_back(run_bench("gemm_tiled_pad_f32", "FP32", base_cfg, "greedy", tiled_pad, mem));
+
+            KernelLaunch async_tiled{"gemm_async_32_f32", Dim3{grid, grid, 1}, Dim3{TILE, TILE, 1}, 40,
+                                     4u * TILE * TILE * sizeof(float),
+                                     workloads::build_gemm_async_tiled_f32_program(TILE, false, CacheHint::CG),
+                                     {d_a, d_b, d_c, N}};
+            rows.push_back(run_bench("gemm_async_32_f32", "FP32", base_cfg, "greedy", async_tiled, mem));
+        }
+
+        // 4b. Larger GEMM FP32 (N=64, TILE=16 -> 16 blocks, 48 KB A/B/C) for tiling & cp.async delta
+        {
+            constexpr uint32_t N = 64;
+            constexpr uint32_t TILE = 16;
+            constexpr uint32_t grid = N / TILE;
+            MemorySpace mem(8 * 1024 * 1024);
+            const uint64_t d_a = mem.allocate(N * N * sizeof(float));
+            const uint64_t d_b = mem.allocate(N * N * sizeof(float));
+            const uint64_t d_c = mem.allocate(N * N * sizeof(float));
+            std::vector<float> init(N * N, 0.5f);
+            mem.copy_to_device(d_a, init.data(), init.size() * sizeof(float));
+            mem.copy_to_device(d_b, init.data(), init.size() * sizeof(float));
+
+            KernelLaunch naive64{"gemm_naive_64_f32", Dim3{grid, grid, 1}, Dim3{TILE, TILE, 1}, 32, 0,
+                                 workloads::build_gemm_naive_f32_program(), {d_a, d_b, d_c, N}};
+            rows.push_back(run_bench("gemm_naive_64_f32", "FP32", base_cfg, "greedy", naive64, mem));
+
+            KernelLaunch tiled64{"gemm_tiled_64_f32", Dim3{grid, grid, 1}, Dim3{TILE, TILE, 1}, 40,
+                                 2u * TILE * TILE * sizeof(float),
+                                 workloads::build_gemm_tiled_f32_program(TILE, false),
+                                 {d_a, d_b, d_c, N}};
+            rows.push_back(run_bench("gemm_tiled_64_f32", "FP32", base_cfg, "greedy", tiled64, mem));
+
+            KernelLaunch async64{"gemm_async_64_f32", Dim3{grid, grid, 1}, Dim3{TILE, TILE, 1}, 40,
+                                 4u * TILE * TILE * sizeof(float),
+                                 workloads::build_gemm_async_tiled_f32_program(TILE, false, CacheHint::CG),
+                                 {d_a, d_b, d_c, N}};
+            rows.push_back(run_bench("gemm_async_64_f32", "FP32", base_cfg, "greedy", async64, mem));
         }
 
         // 5. 1D Stencil FP32 (N=4096) & FP64 (N=2048)
@@ -180,7 +216,9 @@ int main(int argc, char* argv[]) {
         ofs << "workload,precision,policy,total_cycles,sim_time_us,ipc,total_flops,gflops,"
                "dram_bytes,dram_bw_gbps,arithmetic_intensity,l1_hit_rate_pct,l2_hit_rate_pct,"
                "coalescing_eff_pct,stall_dep,stall_struct,stall_barrier,"
-               "shared_bank_conflicts,shared_conflict_cycles,host_runtime_ms\n";
+               "shared_bank_conflicts,shared_conflict_cycles,host_runtime_ms,"
+               "stall_long_sb,stall_short_sb,stall_mshr_full,stall_not_selected,"
+               "l1_mshr_merges,l2_wb_hits,l2_wb_misses,dram_row_hit_pct,dram_rw_turnarounds\n";
 
         std::cout << std::left << std::setw(22) << "Workload"
                   << std::setw(13) << "Policy"
@@ -193,6 +231,9 @@ int main(int argc, char* argv[]) {
                   << std::setw(8) << "Coal%"
                   << std::setw(9) << "DepStl"
                   << std::setw(8) << "BCyc"
+                  << std::setw(8) << "LongSB"
+                  << std::setw(8) << "MSHR"
+                  << std::setw(8) << "RowHit%"
                   << std::setw(10) << "Host(ms)" << "\n";
         std::cout << std::string(112, '-') << "\n";
 
@@ -215,7 +256,12 @@ int main(int argc, char* argv[]) {
                 << r.stats.stall_data_dependency << "," << r.stats.stall_pipe_structural << ","
                 << r.stats.stall_barrier << ","
                 << r.stats.shared_mem_bank_conflicts << "," << r.stats.shared_mem_conflict_cycles << ","
-                << r.host_ms << "\n";
+                << r.host_ms << ","
+                << r.stats.stall_long_scoreboard << "," << r.stats.stall_short_scoreboard << ","
+                << r.stats.stall_mshr_full << "," << r.stats.stall_not_selected << ","
+                << r.stats.l1_mshr_merges << "," << r.stats.l2_wb_hits << ","
+                << r.stats.l2_wb_misses << "," << r.stats.dram_row_hit_rate_pct << ","
+                << r.stats.dram_rw_turnarounds << "\n";
 
             std::cout << std::left << std::setw(22) << r.workload
                       << std::setw(13) << r.policy
@@ -228,6 +274,9 @@ int main(int argc, char* argv[]) {
                       << std::setw(8) << std::setprecision(1) << r.stats.coalescing_efficiency_pct
                       << std::setw(9) << r.stats.stall_data_dependency
                       << std::setw(8) << r.stats.shared_mem_conflict_cycles
+                      << std::setw(8) << r.stats.stall_long_scoreboard
+                      << std::setw(8) << r.stats.stall_mshr_full
+                      << std::setw(8) << std::setprecision(1) << r.stats.dram_row_hit_rate_pct
                       << std::setw(10) << std::setprecision(1) << r.host_ms << "\n";
         }
 

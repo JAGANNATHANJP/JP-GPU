@@ -69,7 +69,39 @@ uint64_t SetAssociativeCache::line_addr(uint64_t addr) const noexcept {
     return addr & ~offset_mask_;
 }
 
-CacheAccessResult SetAssociativeCache::access(uint64_t addr, bool is_write) {
+bool SetAssociativeCache::contains(uint64_t addr) const noexcept {
+    const uint64_t set_idx = set_index(addr);
+    const uint64_t req_tag = tag(addr);
+    const size_t base = static_cast<size_t>(set_idx) * associativity_;
+    for (uint32_t way = 0; way < associativity_; ++way) {
+        const LineEntry& e = entries_[base + way];
+        if (e.valid && e.tag == req_tag) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SetAssociativeCache::probe_hit(uint64_t addr, bool is_write) noexcept {
+    const uint64_t set_idx = set_index(addr);
+    const uint64_t req_tag = tag(addr);
+    const size_t base = static_cast<size_t>(set_idx) * associativity_;
+    for (uint32_t way = 0; way < associativity_; ++way) {
+        LineEntry& e = entries_[base + way];
+        if (e.valid && e.tag == req_tag) {
+            ++tick_;
+            e.last_used = tick_;
+            if (is_write && write_back_) {
+                e.dirty = true;
+            }
+            ++hits_;
+            return true;
+        }
+    }
+    return false;
+}
+
+CacheAccessResult SetAssociativeCache::access(uint64_t addr, bool is_write, bool evict_first) {
     const uint64_t set_idx = set_index(addr);
     const uint64_t req_tag = tag(addr);
     const size_t base = static_cast<size_t>(set_idx) * associativity_;
@@ -118,7 +150,7 @@ CacheAccessResult SetAssociativeCache::access(uint64_t addr, bool is_write) {
     victim.valid = true;
     victim.dirty = (is_write && write_back_);
     victim.tag = req_tag;
-    victim.last_used = tick_;
+    victim.last_used = evict_first ? 0ULL : tick_;
     return res;
 }
 
@@ -162,12 +194,15 @@ uint32_t PartitionedL2Cache::partition_of(uint64_t addr) const noexcept {
     return static_cast<uint32_t>(line_idx % partitions_.size());
 }
 
-CacheAccessResult PartitionedL2Cache::access(uint64_t addr, bool is_write, uint32_t* out_partition) {
+CacheAccessResult PartitionedL2Cache::access(uint64_t addr,
+                                             bool is_write,
+                                             uint32_t* out_partition,
+                                             bool evict_first) {
     const uint32_t part = partition_of(addr);
     if (out_partition != nullptr) {
         *out_partition = part;
     }
-    return partitions_[part].access(addr, is_write);
+    return partitions_[part].access(addr, is_write, evict_first);
 }
 
 uint64_t PartitionedL2Cache::hits() const noexcept {

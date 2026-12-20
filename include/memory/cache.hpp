@@ -37,8 +37,16 @@ public:
     [[nodiscard]] uint64_t tag(uint64_t addr) const noexcept;
     [[nodiscard]] uint64_t line_addr(uint64_t addr) const noexcept;
 
+    /// Non-mutating residency check (does not update LRU or counters).
+    [[nodiscard]] bool contains(uint64_t addr) const noexcept;
+
+    /// Probe cache for a hit (updates LRU/dirty/hits on hit; does NOT allocate on miss).
+    /// Used by L1-bypass hints (CacheHint::CG / CacheHint::CS).
+    [[nodiscard]] bool probe_hit(uint64_t addr, bool is_write) noexcept;
+
     /// Perform a cache lookup and allocate on miss using LRU replacement.
-    CacheAccessResult access(uint64_t addr, bool is_write);
+    /// If `evict_first` is true on miss (CacheHint::CS), insert as LRU victim.
+    CacheAccessResult access(uint64_t addr, bool is_write, bool evict_first = false);
 
     [[nodiscard]] uint64_t hits() const noexcept { return hits_; }
     [[nodiscard]] uint64_t misses() const noexcept { return misses_; }
@@ -83,7 +91,10 @@ public:
     [[nodiscard]] uint32_t line_size_bytes() const noexcept { return line_size_bytes_; }
     [[nodiscard]] uint32_t partition_of(uint64_t addr) const noexcept;
 
-    CacheAccessResult access(uint64_t addr, bool is_write, uint32_t* out_partition = nullptr);
+    CacheAccessResult access(uint64_t addr,
+                             bool is_write,
+                             uint32_t* out_partition = nullptr,
+                             bool evict_first = false);
 
     [[nodiscard]] uint64_t hits() const noexcept;
     [[nodiscard]] uint64_t misses() const noexcept;

@@ -206,6 +206,24 @@ target_link_libraries(test_workloads
 
 add_test(NAME WorkloadTests COMMAND test_workloads)
 
+add_executable(test_stage1_memory
+    tests/test_stage1_memory.cpp
+)
+
+target_include_directories(test_stage1_memory
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}
+)
+
+target_link_libraries(test_stage1_memory
+    PRIVATE
+        jpgpu_core
+        GTest::gtest
+        GTest::gtest_main
+)
+
+add_test(NAME Stage1MemoryTests COMMAND test_stage1_memory)
+
 add_executable(jp-gpu-bench
     benchmarks/bench_runner.cpp
 )

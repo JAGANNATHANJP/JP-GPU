@@ -36,6 +36,9 @@ public:
     [[nodiscard]] uint64_t accepted_count() const noexcept { return accepted_count_; }
     [[nodiscard]] uint64_t busy_port_cycles() const noexcept { return busy_port_cycles_; }
 
+    /// Non-mutating check whether at least one port is free at `cycle`.
+    [[nodiscard]] bool can_accept(uint64_t cycle) const noexcept;
+
     /// Attempt to admit one warp instruction at `cycle`.
     /// Returns true and marks the selected port busy for `ii_` cycles if free.
     [[nodiscard]] bool try_accept(uint64_t cycle);
@@ -55,6 +58,7 @@ public:
     explicit SMExecutionPipelines(const GPUConfig& config,
                                   std::optional<PipelineLatencies> latencies_override = std::nullopt);
 
+    [[nodiscard]] bool can_accept(ExecPipeline pipe, uint64_t cycle) const noexcept;
     [[nodiscard]] bool try_accept(ExecPipeline pipe, uint64_t cycle);
     [[nodiscard]] uint32_t latency_for(const Instruction& inst) const noexcept;
     [[nodiscard]] bool is_long_latency(const Instruction& inst) const noexcept;

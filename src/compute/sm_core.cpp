@@ -173,6 +173,8 @@ void SMCore::assign_block(ThreadBlock block, uint32_t regs_per_thread, uint32_t 
             slots_[slot].block_it = block_it;
             slots_[slot].warp_index_in_block = warp_idx;
             slots_[slot].long_latency_until = 0;
+            slots_[slot].open_cp_async_ready = 0;
+            slots_[slot].committed_cp_async_groups.clear();
             scoreboard_.clear_warp(slot);
             block_it->slot_ids.push_back(slot);
             ++warp_idx;
@@ -192,6 +194,8 @@ void SMCore::retire_finished_blocks() {
             for (uint32_t slot : it->slot_ids) {
                 slots_[slot].occupied = false;
                 slots_[slot].long_latency_until = 0;
+                slots_[slot].open_cp_async_ready = 0;
+                slots_[slot].committed_cp_async_groups.clear();
                 scoreboard_.clear_warp(slot);
             }
             used_warps_ -= static_cast<uint32_t>(it->block.num_warps());
@@ -249,10 +253,31 @@ void SMCore::step_cycle(uint64_t cycle,
             throw std::runtime_error("SMCore: warp PC out of program bounds");
         }
         const Instruction& inst = program[pc];
-        const bool ready = scoreboard_.is_ready(slot, inst, cycle);
+        bool ready = scoreboard_.is_ready(slot, inst, cycle);
+        bool long_stalled = (!ready && slots_[slot].long_latency_until > cycle);
+
+        // Enforce cp.async.wait_group(keep_in_flight) before allowing warp to proceed.
+        if (ready && inst.opcode == Opcode::CP_ASYNC_WAIT) {
+            auto& groups = slots_[slot].committed_cp_async_groups;
+            while (!groups.empty() && groups.front() <= cycle) {
+                groups.pop_front();
+            }
+            const size_t keep = static_cast<size_t>(inst.imm_u32);
+            if (groups.size() > keep) {
+                const size_t wait_count = groups.size() - keep;
+                uint64_t wait_until = 0;
+                for (size_t gi = 0; gi < wait_count; ++gi) {
+                    wait_until = std::max(wait_until, groups[gi]);
+                }
+                if (wait_until > cycle) {
+                    ready = false;
+                    long_stalled = true;
+                }
+            }
+        }
+
         candidates[slot].data_ready = ready;
-        candidates[slot].long_latency_stalled =
-            (!ready && slots_[slot].long_latency_until > cycle);
+        candidates[slot].long_latency_stalled = long_stalled;
     }
     stats_.active_warp_cycles += active_warps_this_cycle;
 
@@ -266,8 +291,9 @@ void SMCore::step_cycle(uint64_t cycle,
         for (uint32_t iw = 0; iw < issue_width; ++iw) {
             const auto picked = schedulers_[s].select_next(candidates);
             if (!picked.has_value()) {
-                // Attribute stall reason if this scheduler owns active non-finished warps.
-                bool has_dep = false;
+                // Attribute ncu-style stall reason if this scheduler owns active non-finished warps.
+                bool has_long_dep = false;
+                bool has_short_dep = false;
                 bool has_bar = false;
                 for (uint32_t owned_slot : schedulers_[s].owned_warps()) {
                     if (candidates[owned_slot].finished) {
@@ -276,10 +302,18 @@ void SMCore::step_cycle(uint64_t cycle,
                     if (candidates[owned_slot].at_barrier) {
                         has_bar = true;
                     } else if (!candidates[owned_slot].data_ready) {
-                        has_dep = true;
+                        if (candidates[owned_slot].long_latency_stalled) {
+                            has_long_dep = true;
+                        } else {
+                            has_short_dep = true;
+                        }
                     }
                 }
-                if (has_dep) {
+                if (has_long_dep) {
+                    ++stats_.stall_long_scoreboard;
+                    ++stats_.stall_data_dependency;
+                } else if (has_short_dep) {
+                    ++stats_.stall_short_scoreboard;
                     ++stats_.stall_data_dependency;
                 } else if (has_bar) {
                     ++stats_.stall_barrier;
@@ -292,7 +326,7 @@ void SMCore::step_cycle(uint64_t cycle,
             Warp& w = slot_ref.block_it->block.warps()[slot_ref.warp_index_in_block];
             const Instruction& inst = program[w.current_pc()];
 
-            if (!pipelines_.try_accept(inst.pipeline(), cycle)) {
+            if (!pipelines_.can_accept(inst.pipeline(), cycle)) {
                 ++stats_.stall_pipe_structural;
                 break;
             }
@@ -315,8 +349,41 @@ void SMCore::step_cycle(uint64_t cycle,
                             addrs.push_back(addr);
                         }
                     }
-                    latency = mem_subsystem->access_global_warp(
-                        l1_cache_, addrs, elem_bytes, is_write, cycle);
+                    const GlobalAccessResult gres = mem_subsystem->try_access_global_warp(
+                        l1_cache_, sm_id_, addrs, elem_bytes, is_write, cycle, inst.cache_hint);
+                    if (!gres.accepted) {
+                        ++stats_.stall_mshr_full;
+                        break;
+                    }
+                    latency = gres.latency_cycles;
+                } else if (inst.opcode == Opcode::CP_ASYNC_F32) {
+                    std::vector<uint64_t> gaddrs;
+                    std::vector<uint64_t> saddrs;
+                    gaddrs.reserve(active_lanes);
+                    saddrs.reserve(active_lanes);
+                    for (uint32_t lane = 0; lane < w.warp_size(); ++lane) {
+                        if ((mask & (1ULL << lane)) != 0) {
+                            const uint64_t gaddr = static_cast<uint64_t>(
+                                static_cast<int64_t>(w.read_u64(lane, inst.src1)) + inst.imm_i32);
+                            gaddrs.push_back(gaddr);
+                            saddrs.push_back(static_cast<uint64_t>(w.read_u32(lane, inst.src2)));
+                        }
+                    }
+                    const GlobalAccessResult gres = mem_subsystem->try_access_global_warp(
+                        l1_cache_, sm_id_, gaddrs, 4u, false, cycle, inst.cache_hint);
+                    if (!gres.accepted) {
+                        ++stats_.stall_mshr_full;
+                        break;
+                    }
+                    const uint32_t sh_lat = mem_subsystem->access_shared_warp(saddrs, 4u);
+                    const uint32_t sh_extra =
+                        (sh_lat > config_.shared_memory.access_latency_cycles)
+                            ? (sh_lat - config_.shared_memory.access_latency_cycles)
+                            : 0u;
+                    latency = gres.latency_cycles + sh_extra;
+                } else if (inst.opcode == Opcode::CP_ASYNC_COMMIT ||
+                           inst.opcode == Opcode::CP_ASYNC_WAIT) {
+                    latency = 1u;
                 } else if (is_shared_mem_op(inst.opcode, elem_bytes)) {
                     std::vector<uint64_t> addrs;
                     addrs.reserve(active_lanes);
@@ -331,10 +398,30 @@ void SMCore::step_cycle(uint64_t cycle,
                     }
                     latency = mem_subsystem->access_shared_warp(addrs, elem_bytes);
                 }
+            } else if (inst.opcode == Opcode::CP_ASYNC_COMMIT ||
+                       inst.opcode == Opcode::CP_ASYNC_WAIT) {
+                latency = 1u;
             }
+
+            (void)pipelines_.try_accept(inst.pipeline(), cycle);
+
+            uint64_t eligible_others = 0;
+            for (uint32_t owned_slot : schedulers_[s].owned_warps()) {
+                if (owned_slot != slot && candidates[owned_slot].eligible()) {
+                    ++eligible_others;
+                }
+            }
+            stats_.stall_not_selected += eligible_others;
 
             const uint64_t ready_cycle = cycle + latency;
             stats_.max_inflight_cycle = std::max(stats_.max_inflight_cycle, ready_cycle);
+
+            if (inst.opcode == Opcode::CP_ASYNC_F32) {
+                slot_ref.open_cp_async_ready = std::max(slot_ref.open_cp_async_ready, ready_cycle);
+            } else if (inst.opcode == Opcode::CP_ASYNC_COMMIT) {
+                slot_ref.committed_cp_async_groups.push_back(slot_ref.open_cp_async_ready);
+                slot_ref.open_cp_async_ready = 0;
+            }
 
             if (counts_as_fp32_compute(inst.opcode)) {
                 stats_.fp32_ops += static_cast<uint64_t>(active_lanes) * ops_per_lane(inst.opcode);

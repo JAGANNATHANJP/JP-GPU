@@ -40,6 +40,7 @@ bool src1_is_64bit(Opcode op) noexcept {
         case Opcode::ST_GLOBAL_F32:
         case Opcode::LD_GLOBAL_F64:
         case Opcode::ST_GLOBAL_F64:
+        case Opcode::CP_ASYNC_F32:
             return true;
         default:
             return false;
@@ -72,6 +73,9 @@ bool has_dst(Opcode op) noexcept {
         case Opcode::ST_GLOBAL_F64:
         case Opcode::ST_SHARED_F32:
         case Opcode::ST_SHARED_F64:
+        case Opcode::CP_ASYNC_F32:
+        case Opcode::CP_ASYNC_COMMIT:
+        case Opcode::CP_ASYNC_WAIT:
         case Opcode::BRA:
         case Opcode::BARRIER:
         case Opcode::EXIT:
@@ -148,6 +152,9 @@ ExecPipeline pipeline_of(Opcode op) noexcept {
         case Opcode::ST_SHARED_F32:
         case Opcode::LD_SHARED_F64:
         case Opcode::ST_SHARED_F64:
+        case Opcode::CP_ASYNC_F32:
+        case Opcode::CP_ASYNC_COMMIT:
+        case Opcode::CP_ASYNC_WAIT:
             return ExecPipeline::MEM;
 
         case Opcode::NOP:
@@ -214,6 +221,9 @@ const char* opcode_name(Opcode op) noexcept {
         case Opcode::ST_SHARED_F32: return "ST_SHARED_F32";
         case Opcode::LD_SHARED_F64: return "LD_SHARED_F64";
         case Opcode::ST_SHARED_F64: return "ST_SHARED_F64";
+        case Opcode::CP_ASYNC_F32:    return "CP_ASYNC_F32";
+        case Opcode::CP_ASYNC_COMMIT: return "CP_ASYNC_COMMIT";
+        case Opcode::CP_ASYNC_WAIT:   return "CP_ASYNC_WAIT";
         case Opcode::BRA:           return "BRA";
         case Opcode::BARRIER:       return "BARRIER";
         case Opcode::EXIT:          return "EXIT";
@@ -230,6 +240,15 @@ const char* pipeline_name(ExecPipeline pipe) noexcept {
         case ExecPipeline::CONTROL: return "CONTROL";
     }
     return "UNKNOWN";
+}
+
+const char* cache_hint_name(CacheHint hint) noexcept {
+    switch (hint) {
+        case CacheHint::CA: return "CA";
+        case CacheHint::CG: return "CG";
+        case CacheHint::CS: return "CS";
+    }
+    return "CA";
 }
 
 std::vector<uint16_t> Instruction::read_registers() const {
@@ -288,6 +307,7 @@ void Instruction::validate(uint32_t max_registers_per_thread) const {
         case Opcode::ST_GLOBAL_F64:
         case Opcode::ST_SHARED_F32:
         case Opcode::ST_SHARED_F64:
+        case Opcode::CP_ASYNC_F32:
             req_s1 = true;
             req_s2 = true;
             break;
@@ -435,22 +455,50 @@ Instruction Instruction::make_addr_add_u32(uint16_t dst_pair, uint16_t base_pair
 }
 
 Instruction Instruction::make_load(Opcode op, uint16_t dst_reg, uint16_t addr_reg,
-                                   int32_t offset_bytes) {
+                                   int32_t offset_bytes, CacheHint hint) {
     Instruction inst;
     inst.opcode = op;
     inst.dst = dst_reg;
     inst.src1 = addr_reg;
     inst.imm_i32 = offset_bytes;
+    inst.cache_hint = hint;
     return inst;
 }
 
 Instruction Instruction::make_store(Opcode op, uint16_t addr_reg, uint16_t val_reg,
-                                    int32_t offset_bytes) {
+                                    int32_t offset_bytes, CacheHint hint) {
     Instruction inst;
     inst.opcode = op;
     inst.src1 = addr_reg;
     inst.src2 = val_reg;
     inst.imm_i32 = offset_bytes;
+    inst.cache_hint = hint;
+    return inst;
+}
+
+Instruction Instruction::make_cp_async_f32(uint16_t global_addr_pair,
+                                           uint16_t shared_off_reg,
+                                           int32_t global_offset_bytes,
+                                           CacheHint hint) {
+    Instruction inst;
+    inst.opcode = Opcode::CP_ASYNC_F32;
+    inst.src1 = global_addr_pair;
+    inst.src2 = shared_off_reg;
+    inst.imm_i32 = global_offset_bytes;
+    inst.cache_hint = hint;
+    return inst;
+}
+
+Instruction Instruction::make_cp_async_commit() {
+    Instruction inst;
+    inst.opcode = Opcode::CP_ASYNC_COMMIT;
+    return inst;
+}
+
+Instruction Instruction::make_cp_async_wait(uint32_t keep_in_flight) {
+    Instruction inst;
+    inst.opcode = Opcode::CP_ASYNC_WAIT;
+    inst.imm_u32 = keep_in_flight;
     return inst;
 }
 

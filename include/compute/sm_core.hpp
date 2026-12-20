@@ -12,6 +12,7 @@
 #include "scheduler/warp_scheduler.hpp"
 
 #include <cstdint>
+#include <deque>
 #include <list>
 #include <optional>
 #include <vector>
@@ -26,9 +27,13 @@ struct SMStats {
     uint64_t fp32_ops                = 0;
     uint64_t fp64_ops                = 0;
     uint64_t int32_ops               = 0;
-    uint64_t stall_data_dependency   = 0;
+    uint64_t stall_data_dependency   = 0;  // == stall_long_scoreboard + stall_short_scoreboard
+    uint64_t stall_long_scoreboard   = 0;  // waiting on L2/DRAM/cp.async.wait
+    uint64_t stall_short_scoreboard  = 0;  // waiting on ALU/SMEM/L1
+    uint64_t stall_mshr_full         = 0;  // L1 MSHR table saturated
     uint64_t stall_pipe_structural   = 0;
     uint64_t stall_barrier           = 0;
+    uint64_t stall_not_selected      = 0;  // eligible warp-cycles deferred behind another picked warp
     uint64_t active_warp_cycles      = 0;
     uint64_t active_cycles           = 0;
     uint64_t max_inflight_cycle      = 0;
@@ -83,6 +88,8 @@ private:
         std::list<ResidentBlock>::iterator block_it;
         size_t warp_index_in_block = 0;
         uint64_t long_latency_until = 0;
+        uint64_t open_cp_async_ready = 0;
+        std::deque<uint64_t> committed_cp_async_groups;
     };
 
     void retire_finished_blocks();

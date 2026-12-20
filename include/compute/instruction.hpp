@@ -16,6 +16,13 @@ namespace jpgpu {
 /// Sentinel indicating an unused register operand.
 inline constexpr uint16_t kInvalidReg = std::numeric_limits<uint16_t>::max();
 
+/// Cache allocation policy hint for global-memory and cp.async instructions.
+enum class CacheHint : uint8_t {
+    CA = 0,  // Cache-all: allocate in L1 and L2 (v1.0 default)
+    CG = 1,  // Cache-global: bypass L1 allocation, allocate in L2 only
+    CS = 2   // Cache-streaming: bypass L1 allocation, L2 evict-first
+};
+
 /// Execution pipeline targeted by an instruction during SM dispatch.
 enum class ExecPipeline {
     INT32,
@@ -94,6 +101,11 @@ enum class Opcode : uint16_t {
     LD_SHARED_F64,   // Pair[dst] = SharedMem[R[src1] + imm_i32]
     ST_SHARED_F64,   // SharedMem[R[src1] + imm_i32] = Pair[src2]
 
+    // Async Global -> Shared Bypass (MEM pipeline; cp.async style)
+    CP_ASYNC_F32,    // SharedMem[R[src2]] = GlobalMem[Pair[src1] + imm_i32] (bypasses registers)
+    CP_ASYNC_COMMIT, // Seal current open cp.async ops into a committed async group
+    CP_ASYNC_WAIT,   // Wait until <= imm_u32 committed cp.async groups remain in flight
+
     // Control Flow & Synchronization (CONTROL pipeline)
     BRA,             // Unconditional (src1 == kInvalidReg) or conditional (R[src1] != 0) branch
     BARRIER,         // Block-level synchronization (__syncthreads)
@@ -109,6 +121,9 @@ enum class Opcode : uint16_t {
 /// Human-readable pipeline name.
 [[nodiscard]] const char* pipeline_name(ExecPipeline pipe) noexcept;
 
+/// Human-readable cache hint suffix.
+[[nodiscard]] const char* cache_hint_name(CacheHint hint) noexcept;
+
 /// Structured JP-ISA instruction.
 struct Instruction {
     Opcode     opcode        = Opcode::NOP;
@@ -123,6 +138,7 @@ struct Instruction {
     double     imm_f64       = 0.0;
     uint32_t   target_pc     = 0;
     uint32_t   reconverge_pc = 0;
+    CacheHint  cache_hint    = CacheHint::CA;
 
     /// Target execution pipeline for this instruction.
     [[nodiscard]] ExecPipeline pipeline() const noexcept { return pipeline_of(opcode); }
@@ -160,9 +176,17 @@ struct Instruction {
                                                        uint16_t idx_reg, uint32_t scale_bytes);
 
     [[nodiscard]] static Instruction make_load(Opcode op, uint16_t dst_reg, uint16_t addr_reg,
-                                               int32_t offset_bytes = 0);
+                                               int32_t offset_bytes = 0,
+                                               CacheHint hint = CacheHint::CA);
     [[nodiscard]] static Instruction make_store(Opcode op, uint16_t addr_reg, uint16_t val_reg,
-                                                int32_t offset_bytes = 0);
+                                                int32_t offset_bytes = 0,
+                                                CacheHint hint = CacheHint::CA);
+    [[nodiscard]] static Instruction make_cp_async_f32(uint16_t global_addr_pair,
+                                                       uint16_t shared_off_reg,
+                                                       int32_t global_offset_bytes = 0,
+                                                       CacheHint hint = CacheHint::CG);
+    [[nodiscard]] static Instruction make_cp_async_commit();
+    [[nodiscard]] static Instruction make_cp_async_wait(uint32_t keep_in_flight = 0);
 
     [[nodiscard]] static Instruction make_bra(uint32_t target, uint16_t pred_reg = kInvalidReg,
                                               uint32_t reconverge = 0);
